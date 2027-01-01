@@ -1,0 +1,267 @@
+import { AboutSlint, Button, LineEdit, ProgressIndicator } from "std-widgets.slint";
+
+export enum Stage { loading, stopped, working, running }
+
+export global Words {
+    // Returns the text in the language of the system.
+    pure callback t(string) -> string;
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <bool> good;
+
+    spacing: 10px;
+    Rectangle {
+        width: 10px;
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: root.good ? #16a34a : #9ca3af;
+        }
+    }
+    Text {
+        text: root.name;
+        width: 110px;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.value;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component Panel inherits Window {
+    in property <Stage> stage: loading;
+    in property <bool> installed;
+    in property <string> version;
+    in property <string> database;
+    in property <bool> database-good;
+    in property <string> application;
+    in property <bool> application-good;
+    in property <string> doing;
+    in property <bool> cancellable;
+    // Negative while there is nothing to measure.
+    in property <float> progress: -1;
+    in-out property <string> message;
+    in-out property <string> app-port;
+    in-out property <string> database-port;
+    in-out property <int> page;
+
+    callback start();
+    callback start-from-file();
+    callback cancel();
+    callback stop();
+    callback open-site();
+    callback open-logs();
+    callback save-ports(string, string);
+    callback edit-ports();
+
+    title: "JournalDock";
+    icon: @image-url("../assets/icon.png");
+    min-width: 460px;
+    preferred-width: 460px;
+    min-height: 400px;
+    preferred-height: 400px;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Image {
+                source: @image-url("../assets/tray.png");
+                width: 40px;
+                height: 40px;
+            }
+            VerticalLayout {
+                alignment: center;
+                Text { text: "JournalDock"; font-size: 20px; font-weight: 600; }
+                Text { text: root.version; opacity: 0.7; }
+            }
+        }
+
+        if root.page == 0: VerticalLayout {
+            spacing: 14px;
+
+            VerticalLayout {
+                spacing: 8px;
+                Row {
+                    name: Words.t("Database");
+                    value: root.database;
+                    good: root.database-good;
+                }
+                Row {
+                    name: Words.t("Application");
+                    value: root.application;
+                    good: root.application-good;
+                }
+            }
+
+            if root.stage == Stage.stopped: VerticalLayout {
+                spacing: 8px;
+                Button {
+                    text: Words.t("Start");
+                    primary: true;
+                    height: 44px;
+                    clicked => { root.start(); }
+                }
+                if !root.installed: Text {
+                    text: Words.t("The first start downloads MySQL from its official server and prepares everything.");
+                    wrap: word-wrap;
+                    opacity: 0.8;
+                }
+                if !root.installed: Button {
+                    text: Words.t("Use a downloaded MySQL file");
+                    clicked => { root.start-from-file(); }
+                }
+            }
+
+            if root.stage == Stage.working: VerticalLayout {
+                spacing: 8px;
+                Text { text: root.doing; wrap: word-wrap; }
+                ProgressIndicator {
+                    progress: max(root.progress, 0);
+                    indeterminate: root.progress < 0;
+                }
+                if root.cancellable: Button {
+                    text: Words.t("Cancel");
+                    clicked => { root.cancel(); }
+                }
+            }
+
+            if root.stage == Stage.running: HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: Words.t("Open in browser");
+                    primary: true;
+                    height: 44px;
+                    horizontal-stretch: 1;
+                    clicked => { root.open-site(); }
+                }
+                Button {
+                    text: Words.t("Stop");
+                    height: 44px;
+                    clicked => { root.stop(); }
+                }
+            }
+        }
+
+        if root.page == 1: VerticalLayout {
+            spacing: 8px;
+            Text { text: Words.t("Port of the application"); }
+            LineEdit {
+                text <=> root.app-port;
+                input-type: number;
+                accessible-label: Words.t("Port of the application");
+            }
+            Text { text: Words.t("Port of the database"); }
+            LineEdit {
+                text <=> root.database-port;
+                input-type: number;
+                accessible-label: Words.t("Port of the database");
+            }
+            Text {
+                text: Words.t("JournalDock restarts when it is running. Its address changes with the port of the application.");
+                wrap: word-wrap;
+                opacity: 0.8;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: Words.t("Cancel");
+                    clicked => {
+                        root.message = "";
+                        root.page = 0;
+                    }
+                }
+                Button {
+                    text: Words.t("Save");
+                    primary: true;
+                    clicked => { root.save-ports(root.app-port, root.database-port); }
+                }
+            }
+        }
+
+        if root.page == 2: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: Words.t("A system for managing scholarly journals. Free and open source, under the Apache 2.0 license.");
+                wrap: word-wrap;
+            }
+            AboutSlint { height: 90px; }
+            HorizontalLayout {
+                alignment: end;
+                Button { text: Words.t("Back"); clicked => { root.page = 0; } }
+            }
+        }
+
+        if root.message != "": Text {
+            text: root.message;
+            color: #dc2626;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        if root.page == 0: HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: Words.t("Change ports");
+                enabled: root.stage == Stage.stopped || root.stage == Stage.running;
+                clicked => { root.edit-ports(); }
+            }
+            Button { text: Words.t("Open logs"); clicked => { root.open-logs(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: Words.t("About"); clicked => { root.page = 2; } }
+        }
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    in property <Stage> stage: loading;
+
+    callback show-panel();
+    callback open-site();
+    callback start();
+    callback stop();
+    callback quit();
+
+    icon: @image-url("../assets/tray.png");
+    tooltip: "JournalDock";
+    clicked => { root.show-panel(); }
+
+    Menu {
+        MenuItem {
+            title: Words.t("Show panel");
+            activated => { root.show-panel(); }
+        }
+        MenuItem {
+            title: Words.t("Open in browser");
+            enabled: root.stage == Stage.running;
+            activated => { root.open-site(); }
+        }
+        MenuItem {
+            title: Words.t("Start");
+            enabled: root.stage == Stage.stopped;
+            activated => { root.start(); }
+        }
+        MenuItem {
+            title: Words.t("Stop");
+            enabled: root.stage == Stage.running;
+            activated => { root.stop(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: Words.t("Quit");
+            activated => { root.quit(); }
+        }
+    }
+}

@@ -1,13 +1,13 @@
 # Architecture
 
-> The server, the launcher core, and a minimal CLI exist. The panel and updates are still a design.
+> The server, the launcher core, the panel, and a small CLI exist. Updates are still a design.
 
 ## Package contents
 
 ```text
 JournalDock/
 ├── JournalDock.exe      Panel and tray icon (Windows)
-├── journaldock          CLI command (.exe on Windows)
+├── journaldock-cli.exe  CLI command (journaldock on Ubuntu)
 ├── app/                 JournalDock server, templates, assets, translations
 ├── docs/                Documentation, readable offline
 ├── licenses/            Component licenses

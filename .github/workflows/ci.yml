@@ -60,7 +60,7 @@ jobs:
               run: cargo clippy --workspace --all-targets -- -D warnings
 
             - name: Test the launcher
-              run: cargo test -p journaldock-launcher -p journaldock-cli
+              run: cargo test -p journaldock-launcher -p journaldock-cli -p journaldock-panel
 
             - name: Build the package
               run: |
@@ -76,15 +76,48 @@ jobs:
                   cd "$RUNNER_TEMP/Jurnal Ünïcode 日本"
                   if [ "$RUNNER_OS" = Windows ]; then tar=/c/Windows/System32/tar.exe; else tar=tar; fi
                   "$tar" -xf JournalDock-*
+                  if [ "$RUNNER_OS" = Linux ]; then cli=journaldock; else cli=journaldock-cli; fi
+                  echo "CLI=./$cli" >> "$GITHUB_ENV"
 
             - name: Install and start the package
               working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
               run: |
-                  ./journaldock --install
-                  ./journaldock --start
-                  ./journaldock --status
+                  "$CLI" --install
+                  "$CLI" --start
+                  "$CLI" --status
                   port=$(awk '/^\[app\]/ { app = 1 } app && /^port/ { print $3; exit }' data/config/journaldock.toml)
                   curl --fail --silent --show-error --output /dev/null "http://localhost:$port/"
+
+            - name: Open the panel, then close it by force
+              if: runner.os != 'Linux'
+              working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
+              run: |
+                  ./JournalDock &
+                  panel=$!
+                  sleep 10
+                  kill -0 "$panel"
+                  # A second one must show the first one and close by itself.
+                  ./JournalDock &
+                  second=$!
+                  sleep 5
+                  if kill -0 "$second" 2>/dev/null; then echo 'The second panel is still open.'; exit 1; fi
+                  wait "$second"
+                  if [ "$RUNNER_OS" = Windows ]; then
+                      powershell.exe -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $b.Save("$env:RUNNER_TEMP\panel.png")'
+                  else
+                      screencapture -x "$RUNNER_TEMP/panel.png"
+                  fi
+                  kill -9 "$panel"
+                  # The site must stay up without the panel.
+                  port=$(awk '/^\[app\]/ { app = 1 } app && /^port/ { print $3; exit }' data/config/journaldock.toml)
+                  curl --fail --silent --show-error --output /dev/null "http://localhost:$port/"
+
+            - uses: actions/upload-artifact@v7
+              if: runner.os != 'Linux' && !cancelled()
+              with:
+                  name: panel-${{ matrix.os }}
+                  path: ${{ runner.temp }}/panel.png
+                  if-no-files-found: warn
 
             - name: Test the application on the packaged MySQL
               run: |
@@ -98,7 +131,7 @@ jobs:
             - name: Stop the package
               working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
               run: |
-                  ./journaldock --stop
+                  "$CLI" --stop
                   if grep 'was killed' data/logs/journaldock.log; then exit 1; fi
 
             - uses: actions/upload-artifact@v7

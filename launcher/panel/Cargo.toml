@@ -1,0 +1,26 @@
+[package]
+name = "journaldock-panel"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Ubuntu Server only uses the command line program.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+journaldock-launcher = { path = "../core" }
+open = "5"
+rfd = { version = "0.18", default-features = false }
+# Draws on the processor, so that old computers and virtual machines without a graphics driver work too.
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+    "system-tray",
+] }
+sys-locale = "0.3"
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"

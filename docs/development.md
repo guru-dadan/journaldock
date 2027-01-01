@@ -19,17 +19,20 @@ The result is in `dist/JournalDock/`. To use another folder, add it to the last 
 
 ## Running it
 
-Inside the package folder:
+On Windows and macOS, open `JournalDock` in the package folder. Without the panel, use the command line program there:
 
 ```sh
-./journaldock --install     # download MySQL and prepare the data
-./journaldock --start
-./journaldock --status
-./journaldock --stop
+./journaldock-cli --install     # download MySQL and prepare the data
+./journaldock-cli --start
+./journaldock-cli --status
+./journaldock-cli --stop
 ```
+
+On Ubuntu, the same program is called `journaldock`. Windows and macOS would treat that name as the same file as the panel, `JournalDock`.
 
 - `--install --mysql-file FILE` uses a MySQL package you already downloaded.
 - The `JOURNALDOCK_HOME` environment variable puts `data/` and `mysql/` in another folder.
+- The panel uses Indonesian or English, depending on the system's language. Its texts are in `launcher/panel/ui/panel.slint` and `src/panel.rs`, with translations in `lang/id.json`.
 - Logs are in `data/logs/`, and MySQL's own log is in `data/mysql/*.err`.
 
 ## Tests
@@ -41,7 +44,7 @@ Inside the package folder:
 
 Releases are built by [release.yml](../.github/workflows/release.yml), which reuses the CI jobs. The archives that get published are the ones that were unpacked, started, and tested on all four systems.
 
-1. Set the same version in `Cargo.toml`, `launcher/core/Cargo.toml`, and `launcher/cli/Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main`.
+1. Set the same version in `Cargo.toml` and in the `Cargo.toml` of `launcher/core`, `launcher/cli`, and `launcher/panel`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main`.
 2. To try the packages first, run the **Release** workflow by hand from the Actions tab. It keeps the archives with that run and publishes nothing.
 3. Push a tag with the same version:
 

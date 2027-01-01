@@ -16,7 +16,12 @@ if (existsSync(output) && readdirSync(output).length > 0) {
 const copy = (from, to) => cpSync(path.join(root, from), path.join(output, to), { recursive: true });
 
 mkdirSync(path.join(output, 'app'), { recursive: true });
-copy(`target/release/journaldock${suffix}`, `journaldock${suffix}`);
+if (process.platform === 'linux') {
+    copy('target/release/journaldock-cli', 'journaldock');
+} else {
+    copy(`target/release/journaldock-panel${suffix}`, `JournalDock${suffix}`);
+    copy(`target/release/journaldock-cli${suffix}`, `journaldock-cli${suffix}`);
+}
 copy(`target/release/journaldock-server${suffix}`, `app/journaldock-server${suffix}`);
 copy('public', 'app/public');
 copy('resources/views', 'app/resources/views');

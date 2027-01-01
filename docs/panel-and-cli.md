@@ -1,10 +1,12 @@
 # Panel and CLI
 
-> The `--install`, `--start`, `--stop`, and `--status` commands work. The panel and the other commands are still a design.
+> **What works now:** the panel with one-click start, stop, and changing ports, and the commands `--install`, `--start`, `--stop`, `--status`, `--set-port`, and `--set-db-port`. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
-The panel opens from the tray icon on Windows or the menu bar icon on macOS. Its contents are the same on both. Closing the window doesn't stop JournalDock; **Quit** in the icon's menu stops everything.
+The panel opens from the tray icon on Windows or the menu bar icon on macOS. Its contents are the same on both. Closing the window doesn't stop JournalDock; **Quit** in the icon's menu stops everything. Opening the panel again shows the window that is already open.
+
+The panel only gives orders. The services run in a separate program, so the site stays up if the panel crashes, and services started from the command line show up in the panel too.
 
 ### First use
 
@@ -17,23 +19,27 @@ One click is enough, like in Laragon. **Start** does everything that is still mi
 
 Later, **Start** only does steps 3 and 4. Someone without internet can choose a MySQL file that was already downloaded.
 
-On Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL. The installer asks for a folder, adds shortcuts, and puts everything in that one folder. The uninstaller asks before it touches any data.
+*Planned:* on Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL. The installer asks for a folder, adds shortcuts, and puts everything in that one folder. The uninstaller asks before it touches any data.
 
 ### Contents
 
+The panel shows whether the database and the application run, and on which port. Its buttons are **Start** or **Stop**, **Open in browser**, **Change ports**, **Open logs**, and **About**.
+
+*Planned:*
+
 | Row | Shows | Buttons |
 | --- | --- | --- |
-| Database | Not downloaded, stopped, running, or error; version and port | Download, Start, Stop, Use another server |
-| Application | Stopped, running, or error; version and port | Start, Stop, Open in browser |
+| Database | Version | Use another server |
 | Background workers | Queue and scheduler | Restart |
 | Storage | Active location, free space when known, and the last test result | Change location, Test connection |
-| Ports | Free or in conflict, with the name of the program using them | Change port |
 | Backup | Time and size of the last backup | Back up now, Restore, Open folder |
 | Updates | Current version, latest version, and the last update's result | Check, Update, Go back to the previous version |
 
 Status comes from a real check: the panel connects to MySQL and opens the application's `/up` address. A process that exists doesn't necessarily work.
 
 ## CLI commands
+
+On Windows and macOS the program is called `journaldock-cli`, because those systems would treat `journaldock` as the same file as the panel, `JournalDock`. On Ubuntu it is `journaldock`.
 
 | Command | Purpose |
 | --- | --- |
@@ -49,13 +55,13 @@ Status comes from a real check: the panel connects to MySQL and opens the applic
 | `journaldock --backup`, `--restore <file>` | Back up and restore |
 | `journaldock --rollback` | Go back to the version before the update |
 
-`--install` doesn't register a systemd service yet, and `--status` doesn't show the workers yet.
+`--install` doesn't register a systemd service yet, and `--status` doesn't show the workers yet. In a terminal, `--start` offers to install the database when it is missing.
 
 The panel and CLI use the same core, so they must behave the same. On Ubuntu, `--install` will need `sudo` to register the service, but the service runs as its own user, not as root.
 
 ## Ports
 
 - On first use, a free port is chosen and then **saved**, so that the address doesn't keep changing.
-- If another program uses the saved port, JournalDock shows that program's name and offers a free port. It never switches silently.
+- If another program uses the saved port, JournalDock names that program when the system allows it, and suggests a free port. It never switches silently.
 - A new port is checked before it is saved. The application's address follows, and the affected parts restart.
 - The bundled database's port is always for `127.0.0.1` only, in every mode.

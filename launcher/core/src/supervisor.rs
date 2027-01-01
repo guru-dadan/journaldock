@@ -1,27 +1,16 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
 use crate::config::{self, Config, Secrets};
 use crate::paths::Paths;
-use crate::process::Process;
-use crate::{Context, Error, Result, fail, mysql, port, server};
+use crate::process::{Process, background};
+use crate::{Context, Error, Notice, Report, Result, Step, control, fail, known, mysql, port, server, step};
 
-/// How another JournalDock program reaches the running supervisor.
-#[derive(Serialize, Deserialize)]
-struct Control {
-    port: u16,
-    token: String,
-}
-
-#[derive(Debug)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
     pub supervisor: bool,
     pub database_installed: bool,
@@ -29,18 +18,23 @@ pub struct Status {
     pub application: bool,
 }
 
+pub fn is_installed(paths: &Paths) -> bool {
+    mysql::is_installed(paths) && paths.database().exists()
+}
+
 /// Download MySQL and prepare the data folder. Running it again completes whatever is missing.
-pub fn install(paths: &Paths, package: Option<&Path>, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn install(paths: &Paths, package: Option<&Path>, report: &mut Report) -> Result<()> {
     create_folders(paths)?;
     let _lock = lock(paths)?;
 
-    mysql::install(paths, package, progress)?;
+    mysql::install(paths, package, report)?;
+    step(report, Step::Preparing)?;
     Config::create(paths)?;
     Secrets::create(paths)?;
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
 
     if !paths.database().exists() {
-        port::ensure_free(config.database.port, "database")?;
+        port::ensure_free(config.database.port)?;
     }
 
     let result = mysql::initialize(paths, &config, &secrets);
@@ -51,15 +45,29 @@ pub fn install(paths: &Paths, package: Option<&Path>, progress: &mut dyn FnMut(u
 
 /// Run everything until another program, Ctrl+C or the system asks it to stop.
 pub fn run(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
-    if !mysql::is_installed(paths) || !paths.database().exists() {
-        return fail("The database is not installed. Run `journaldock --install` first.");
+    let result = supervise(paths, ready);
+
+    // The program that started this one in the background shows the reason...
+    if let Err(error) = &result
+        && let Ok(text) = serde_json::to_string(&error.notice())
+    {
+        let _ = config::write_new(&failure_file(paths), &text);
+    }
+
+    result
+}
+
+fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
+    if !is_installed(paths) {
+        return fail("The database is not installed yet.");
     }
 
     create_folders(paths)?;
     let _lock = lock(paths)?;
+    let _ = fs::remove_file(failure_file(paths));
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
-    port::ensure_free(config.database.port, "database")?;
-    port::ensure_free(config.app.port, "application")?;
+    port::ensure_free(config.database.port)?;
+    port::ensure_free(config.app.port)?;
 
     #[cfg(windows)]
     crate::process::accept_ctrl_c();
@@ -67,7 +75,15 @@ pub fn run(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     let signal = Arc::clone(&stopping);
     ctrlc::set_handler(move || signal.store(true, Ordering::SeqCst))
         .map_err(|error| Error::Message(format!("The stop signal cannot be handled: {error}")))?;
-    listen(paths, Arc::clone(&stopping))?;
+    let asked = Arc::clone(&stopping);
+    control::listen(&control_file(paths), move |request| match request {
+        "stop" => {
+            asked.store(true, Ordering::SeqCst);
+            true
+        }
+        "status" => true,
+        _ => false,
+    })?;
 
     let result = mysql::start(paths, &config, &secrets)
         .and_then(|database| run_application(paths, &config, &secrets, &stopping, ready, database));
@@ -109,11 +125,10 @@ fn run_application(
         while !stopping.load(Ordering::SeqCst) {
             for program in std::iter::once(&mut database).chain(&mut programs) {
                 if program.exited().is_some() {
-                    return fail(format!(
+                    return known(
                         "{} stopped unexpectedly. See the folder {}.",
-                        program.name,
-                        paths.logs().display()
-                    ));
+                        [program.name.to_string(), paths.logs().display().to_string()],
+                    );
                 }
             }
             sleep(Duration::from_millis(250));
@@ -129,13 +144,78 @@ fn run_application(
     result
 }
 
+/// Start everything in a separate program that outlives this one, and wait until the application answers.
+pub fn start_in_background(paths: &Paths) -> Result<Config> {
+    create_folders(paths)?;
+    let mut child = None;
+
+    if !status(paths)?.supervisor {
+        let _ = fs::remove_file(failure_file(paths));
+        let log = paths.logs().join("journaldock.log");
+        let output = File::create(&log).context(format!("{} cannot be written", log.display()))?;
+        let errors = output.try_clone().context("The log file cannot be opened")?;
+        child = Some(
+            background(&paths.command)
+                .arg("--run")
+                .stdout(output)
+                .stderr(errors)
+                .spawn()
+                .context("JournalDock cannot be started")?,
+        );
+    }
+
+    loop {
+        let ended = match &mut child {
+            Some(child) => child.try_wait().context("JournalDock cannot be started")?.is_some(),
+            None => !status(paths)?.supervisor,
+        };
+        if ended {
+            return Err(last_failure(paths).map_or_else(
+                || Error::Message("JournalDock stopped while starting.".into()),
+                Error::Known,
+            ));
+        }
+        if status(paths)?.application {
+            return Config::load(paths);
+        }
+        sleep(Duration::from_millis(200));
+    }
+}
+
+/// Why JournalDock last stopped by itself, until it is started again.
+pub fn last_failure(paths: &Paths) -> Option<Notice> {
+    serde_json::from_str(&fs::read_to_string(failure_file(paths)).ok()?).ok()
+}
+
+/// Change one or both ports, and restart when JournalDock is running.
+pub fn set_ports(paths: &Paths, app: Option<u16>, database: Option<u16>) -> Result<Config> {
+    create_folders(paths)?;
+    Config::create(paths)?;
+    let old = Config::load(paths)?;
+    let new = old.with_ports(app, database)?;
+
+    for (old, new) in [(old.app.port, new.app.port), (old.database.port, new.database.port)] {
+        if old != new {
+            port::ensure_free(new)?;
+        }
+    }
+
+    let running = stop(paths)?;
+    new.save_ports(paths)?;
+    if running {
+        start_in_background(paths)?;
+    }
+
+    Ok(new)
+}
+
 pub fn status(paths: &Paths) -> Result<Status> {
     let config = Config::load(paths).ok();
-    let running = ask(paths, "status").is_ok();
+    let running = control::ask(&control_file(paths), "status").is_ok();
 
     Ok(Status {
         supervisor: running,
-        database_installed: mysql::is_installed(paths),
+        database_installed: is_installed(paths),
         database: running
             && config
                 .as_ref()
@@ -146,7 +226,7 @@ pub fn status(paths: &Paths) -> Result<Status> {
 
 /// Ask the running supervisor to stop, and wait until it has.
 pub fn stop(paths: &Paths) -> Result<bool> {
-    if ask(paths, "stop").is_err() {
+    if control::ask(&control_file(paths), "stop").is_err() {
         return Ok(false);
     }
 
@@ -160,7 +240,7 @@ pub fn stop(paths: &Paths) -> Result<bool> {
     fail("JournalDock has not stopped after three minutes.")
 }
 
-fn create_folders(paths: &Paths) -> Result<()> {
+pub fn create_folders(paths: &Paths) -> Result<()> {
     let files = paths.files();
 
     for folder in [
@@ -178,74 +258,25 @@ fn create_folders(paths: &Paths) -> Result<()> {
 
 // The system releases this lock even when the program is killed...
 fn lock(paths: &Paths) -> Result<File> {
+    lock_file(&paths.run().join("lock"))?.map_or_else(|| fail("JournalDock is already running from this folder."), Ok)
+}
+
+/// Lock a file until the returned handle is dropped, unless another program holds it.
+pub fn lock_file(file: &Path) -> Result<Option<File>> {
     let file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(paths.run().join("lock"))
+        .open(file)
         .context("The data folder cannot be written")?;
 
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(_) => fail("JournalDock is already running from this folder."),
-    }
+    Ok(file.try_lock().is_ok().then_some(file))
 }
 
-fn control_file(paths: &Paths) -> std::path::PathBuf {
+fn control_file(paths: &Paths) -> PathBuf {
     paths.run().join("control.json")
 }
 
-fn listen(paths: &Paths, stopping: Arc<AtomicBool>) -> Result<()> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("The control channel cannot be opened")?;
-    let control = Control {
-        port: listener
-            .local_addr()
-            .context("The control channel cannot be opened")?
-            .port(),
-        token: config::token()?,
-    };
-    let text = serde_json::to_string(&control).map_err(|error| Error::Message(error.to_string()))?;
-    config::write_new(&control_file(paths), &text)?;
-
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let _ = answer(stream, &control.token, &stopping);
-        }
-    });
-
-    Ok(())
-}
-
-fn answer(mut stream: TcpStream, token: &str, stopping: &AtomicBool) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let mut line = String::new();
-    BufReader::new(std::io::Read::take(&stream, 200)).read_line(&mut line)?;
-
-    match line.trim_end().split_once(' ') {
-        Some((given, "stop")) if given == token => stopping.store(true, Ordering::SeqCst),
-        Some((given, "status")) if given == token => {}
-        _ => return Ok(()),
-    }
-
-    stream.write_all(b"ok\n")
-}
-
-fn ask(paths: &Paths, request: &str) -> Result<()> {
-    let text = fs::read_to_string(control_file(paths)).context("JournalDock is not running")?;
-    let control: Control = serde_json::from_str(&text).map_err(|error| Error::Message(error.to_string()))?;
-    let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, control.port).into(), Duration::from_secs(2))
-        .context("JournalDock is not running")?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-
-    writeln!(stream, "{} {request}", control.token).context("JournalDock did not respond")?;
-    let mut reply = String::new();
-    BufReader::new(stream)
-        .read_line(&mut reply)
-        .context("JournalDock did not respond")?;
-
-    if reply == "ok\n" {
-        Ok(())
-    } else {
-        fail("JournalDock did not respond.")
-    }
+fn failure_file(paths: &Paths) -> PathBuf {
+    paths.run().join("failure.json")
 }

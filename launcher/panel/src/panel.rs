@@ -1,0 +1,321 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{sleep, spawn};
+use std::time::Duration;
+
+use journaldock_launcher::config::Config;
+use journaldock_launcher::language::{Language, fill};
+use journaldock_launcher::paths::Paths;
+use journaldock_launcher::supervisor::{self, Status};
+use journaldock_launcher::{Error, Notice, Result, Step, control, server};
+use slint::{ComponentHandle, Weak};
+
+slint::include_modules!();
+
+/// What the panel is busy with, shared between the window and the threads that do the work.
+#[derive(Default)]
+struct Work {
+    busy: AtomicBool,
+    cancelled: AtomicBool,
+    quitting: AtomicBool,
+}
+
+#[derive(Clone)]
+struct App {
+    paths: Paths,
+    language: Language,
+    work: Arc<Work>,
+    window: Weak<Panel>,
+    tray: Weak<Tray>,
+    last: Arc<Mutex<Option<Status>>>,
+}
+
+pub fn main() {
+    let language = Language::from_locale(&sys_locale::get_locale().unwrap_or_default());
+
+    if let Err(error) = open_panel(language) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("JournalDock")
+            .set_description(error.notice().translated(language))
+            .show();
+        std::process::exit(1);
+    }
+}
+
+fn open_panel(language: Language) -> Result<()> {
+    let paths = Paths::discover()?;
+    supervisor::create_folders(&paths)?;
+    let control = paths.run().join("panel.json");
+    let Some(_only) = supervisor::lock_file(&paths.run().join("panel.lock"))? else {
+        return control::ask(&control, "show");
+    };
+
+    let window = Panel::new().map_err(broken)?;
+    let tray = Tray::new().map_err(broken)?;
+    window
+        .global::<Words>()
+        .on_t(move |text| language.translate(&text).into());
+    tray.global::<Words>()
+        .on_t(move |text| language.translate(&text).into());
+    window.set_version(env!("CARGO_PKG_VERSION").into());
+
+    let app = App {
+        paths,
+        language,
+        work: Arc::default(),
+        window: window.as_weak(),
+        tray: tray.as_weak(),
+        last: Arc::default(),
+    };
+    connect(&app, &window, &tray);
+
+    let weak = window.as_weak();
+    control::listen(&control, move |request| {
+        request == "show"
+            && weak
+                .upgrade_in_event_loop(|window| {
+                    let _ = window.show();
+                    window.window().set_minimized(false);
+                })
+                .is_ok()
+    })?;
+
+    let watcher = app.clone();
+    spawn(move || {
+        loop {
+            watcher.refresh();
+            sleep(Duration::from_secs(1));
+        }
+    });
+
+    window.show().map_err(broken)?;
+    tray.show().map_err(broken)?;
+    slint::run_event_loop_until_quit().map_err(broken)
+}
+
+fn broken(error: impl std::fmt::Display) -> Error {
+    Error::Message(error.to_string())
+}
+
+fn connect(app: &App, window: &Panel, tray: &Tray) {
+    let on = |action: fn(&App)| {
+        let app = app.clone();
+        move || action(&app)
+    };
+
+    window.on_start(on(|app| app.start(None)));
+    window.on_start_from_file(on(|app| {
+        let file = rfd::FileDialog::new().add_filter("MySQL", &["zip", "gz"]).pick_file();
+        if file.is_some() {
+            app.start(file);
+        }
+    }));
+    window.on_cancel(on(|app| {
+        app.work.cancelled.store(true, Ordering::SeqCst);
+        app.show_step("Cancelling...", -1.0, false);
+    }));
+    window.on_stop(on(App::stop));
+    window.on_open_site(on(App::open_site));
+    window.on_open_logs(on(|app| {
+        app.report(open::that_detached(app.paths.logs()).map_err(broken))
+    }));
+    window.on_edit_ports(on(|app| {
+        let window = app.window.unwrap();
+        if let Ok(config) = app.config() {
+            window.set_app_port(config.app.port.to_string().into());
+            window.set_database_port(config.database.port.to_string().into());
+        }
+        window.set_message("".into());
+        window.set_page(1);
+    }));
+    let saver = app.clone();
+    window.on_save_ports(move |app_port, database_port| {
+        // An impossible number becomes 0, which the core refuses with an explanation...
+        let [app_port, database_port] = [app_port, database_port].map(|port| port.trim().parse::<u16>().unwrap_or(0));
+        saver.run("Saving...", move |app| {
+            supervisor::set_ports(&app.paths, Some(app_port), Some(database_port))?;
+            let _ = app.window.upgrade_in_event_loop(|window| window.set_page(0));
+            Ok(())
+        });
+    });
+
+    tray.on_show_panel(on(|app| {
+        let window = app.window.unwrap();
+        let _ = window.show();
+        window.window().set_minimized(false);
+    }));
+    tray.on_open_site(on(App::open_site));
+    tray.on_start(on(|app| {
+        let _ = app.window.unwrap().show();
+        app.start(None);
+    }));
+    tray.on_stop(on(App::stop));
+    tray.on_quit(on(App::quit));
+}
+
+impl App {
+    fn start(&self, mysql_file: Option<PathBuf>) {
+        self.run("Starting...", move |app| {
+            if !supervisor::is_installed(&app.paths) {
+                let mut shown = None;
+                supervisor::install(&app.paths, mysql_file.as_deref(), &mut |step| {
+                    let (text, progress) = match step {
+                        Step::Downloading { total: 0, .. } => ("Connecting to the MySQL server...", -1.0),
+                        Step::Downloading { done, total } => ("Downloading MySQL...", done as f32 / total as f32),
+                        Step::Checking => ("Checking the MySQL file...", -1.0),
+                        Step::Extracting => ("Unpacking MySQL...", -1.0),
+                        Step::Preparing => ("Preparing the database...", -1.0),
+                    };
+                    let cancelled = app.work.cancelled.load(Ordering::SeqCst);
+                    // Steps come faster than the window needs to draw them...
+                    let now = (text, (progress * 200.0) as i32);
+                    if !cancelled && shown != Some(now) {
+                        shown = Some(now);
+                        app.show_step(text, progress, step != Step::Preparing);
+                    }
+
+                    !cancelled
+                })?;
+            }
+
+            app.show_step("Starting...", -1.0, false);
+            let config = supervisor::start_in_background(&app.paths)?;
+            open::that_detached(server::url(&config)).map_err(broken)
+        });
+    }
+
+    fn stop(&self) {
+        self.run("Stopping...", |app| supervisor::stop(&app.paths).map(drop));
+    }
+
+    fn open_site(&self) {
+        self.report(
+            self.config()
+                .and_then(|config| open::that_detached(server::url(&config)).map_err(broken)),
+        );
+    }
+
+    /// Stop everything, then close the panel. Running work is cancelled first.
+    fn quit(&self) {
+        if self.work.quitting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.work.cancelled.store(true, Ordering::SeqCst);
+
+        let app = self.clone();
+        spawn(move || {
+            while app.work.busy.swap(true, Ordering::SeqCst) {
+                sleep(Duration::from_millis(100));
+            }
+            app.show_step("Stopping...", -1.0, false);
+            match supervisor::stop(&app.paths) {
+                Ok(_) => {
+                    let _ = slint::quit_event_loop();
+                }
+                Err(error) => {
+                    app.work.quitting.store(false, Ordering::SeqCst);
+                    app.work.busy.store(false, Ordering::SeqCst);
+                    app.report(Err(error));
+                }
+            }
+        });
+    }
+
+    /// Do something slow away from the window, one thing at a time.
+    fn run(&self, text: &'static str, work: impl FnOnce(&App) -> Result<()> + Send + 'static) {
+        if self.work.quitting.load(Ordering::SeqCst) || self.work.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.work.cancelled.store(false, Ordering::SeqCst);
+        self.show_message(None);
+        self.show_step(text, -1.0, false);
+
+        let app = self.clone();
+        spawn(move || {
+            let result = work(&app);
+            app.work.busy.store(false, Ordering::SeqCst);
+            app.refresh();
+            app.report(result);
+        });
+    }
+
+    fn config(&self) -> Result<Config> {
+        Config::create(&self.paths)?;
+        Config::load(&self.paths)
+    }
+
+    fn report(&self, result: Result<()>) {
+        if let Err(error) = result
+            && !matches!(error, Error::Cancelled)
+        {
+            self.show_message(Some(error.notice()));
+        }
+    }
+
+    fn show_message(&self, notice: Option<Notice>) {
+        let text = notice
+            .map(|notice| notice.translated(self.language))
+            .unwrap_or_default();
+        let _ = self
+            .window
+            .upgrade_in_event_loop(move |window| window.set_message(text.into()));
+    }
+
+    fn show_step(&self, text: &str, progress: f32, cancellable: bool) {
+        let text = self.language.translate(text);
+        let _ = self.window.upgrade_in_event_loop(move |window| {
+            window.set_doing(text.into());
+            window.set_progress(progress);
+            window.set_cancellable(cancellable);
+            window.set_stage(Stage::Working);
+        });
+        let _ = self.tray.upgrade_in_event_loop(|tray| tray.set_stage(Stage::Working));
+    }
+
+    /// Show what really runs, whoever started it.
+    fn refresh(&self) {
+        let Ok(status) = supervisor::status(&self.paths) else {
+            return;
+        };
+        let config = Config::load(&self.paths).ok();
+        let busy = self.work.busy.load(Ordering::SeqCst);
+
+        // Explain why it stopped when nobody asked for that...
+        let before = self.last.lock().ok().and_then(|mut last| last.replace(status.clone()));
+        if !busy
+            && !status.supervisor
+            && before.is_some_and(|before| before.supervisor)
+            && let Some(notice) = supervisor::last_failure(&self.paths)
+        {
+            self.show_message(Some(notice));
+        }
+
+        let describe = |running: bool, port: Option<u16>| match port {
+            Some(port) if running => fill(&self.language.translate("Running on port {}"), &[port.to_string()]),
+            _ => self.language.translate("Stopped"),
+        };
+        let database = if status.database_installed {
+            describe(status.database, config.as_ref().map(|config| config.database.port))
+        } else {
+            self.language.translate("Not downloaded yet")
+        };
+        let application = describe(status.application, config.as_ref().map(|config| config.app.port));
+        let stage = match (busy, status.supervisor) {
+            (true, _) => Stage::Working,
+            (false, true) => Stage::Running,
+            (false, false) => Stage::Stopped,
+        };
+
+        let _ = self.window.upgrade_in_event_loop(move |window| {
+            window.set_installed(status.database_installed);
+            window.set_database(database.into());
+            window.set_database_good(status.database);
+            window.set_application(application.into());
+            window.set_application_good(status.application);
+            window.set_stage(stage);
+        });
+        let _ = self.tray.upgrade_in_event_loop(move |tray| tray.set_stage(stage));
+    }
+}

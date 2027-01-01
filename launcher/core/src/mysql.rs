@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::config::{Config, Memory, Secrets, write_new};
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Result, download, fail};
+use crate::{Context, Report, Result, Step, download, fail, step};
 
 pub const DATABASE: &str = "journaldock";
 
@@ -56,7 +56,7 @@ pub fn is_installed(paths: &Paths) -> bool {
 }
 
 /// Install MySQL from the official server, or from a package the user already downloaded.
-pub fn install(paths: &Paths, package_file: Option<&Path>, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn install(paths: &Paths, package_file: Option<&Path>, report: &mut Report) -> Result<()> {
     if is_installed(paths) {
         return Ok(());
     }
@@ -67,6 +67,7 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, progress: &mut dyn Fn
 
     let archive = match package_file {
         Some(file) => {
+            step(report, Step::Checking)?;
             download::verify(file, package.sha256)?;
             file.to_path_buf()
         }
@@ -75,14 +76,14 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, progress: &mut dyn Fn
             let urls = ["Downloads/MySQL-9.7", "archives/mysql-9.7"]
                 .map(|folder| format!("https://cdn.mysql.com/{folder}/{}", package.file));
             let target = downloads.join(package.file);
-            download::fetch(&urls, &target, package.sha256, progress)?;
+            download::fetch(&urls, &target, package.sha256, report)?;
             target
         }
     };
 
     let unfinished = paths.home.join("mysql.new");
     remove_folder(&unfinished)?;
-    download::extract(&archive, &unfinished, is_needed)?;
+    download::extract(&archive, &unfinished, is_needed, report)?;
     #[cfg(any(windows, target_os = "linux"))]
     copy_runtime(paths, &unfinished)?;
     fs::rename(&unfinished, paths.mysql()).context("The mysql folder cannot be created")?;

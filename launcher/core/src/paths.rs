@@ -8,6 +8,8 @@ use crate::{Context, Result};
 pub struct Paths {
     /// Program files that an update replaces.
     pub app: PathBuf,
+    /// The command line program, which also runs everything in the background.
+    pub command: PathBuf,
     /// Holds `mysql/` and `data/`, which belong to the user.
     pub home: PathBuf,
 }
@@ -22,8 +24,18 @@ impl Paths {
             None => default_home(&folder),
         };
 
+        // In a macOS bundle, only programs may be next to the executable...
+        let app = if folder.ends_with("Contents/MacOS") {
+            folder.with_file_name("Resources").join("app")
+        } else {
+            folder.join("app")
+        };
+        // The panel has the command line program next to it...
+        let command = folder.join(format!("journaldock-cli{}", env::consts::EXE_SUFFIX));
+
         Ok(Self {
-            app: folder.join("app"),
+            app,
+            command: if command.exists() { command } else { executable },
             home,
         })
     }

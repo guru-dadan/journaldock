@@ -1,15 +1,13 @@
 use std::env;
-use std::fs::{self, File};
+use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::thread::sleep;
-use std::time::Duration;
 
 use journaldock_launcher::config::Config;
 use journaldock_launcher::paths::Paths;
-use journaldock_launcher::process::{INTERRUPT_ARGUMENT, background};
-use journaldock_launcher::{Error, Result, server, supervisor};
+use journaldock_launcher::process::INTERRUPT_ARGUMENT;
+use journaldock_launcher::{Error, Result, Step, server, supervisor};
 
 const HELP: &str = "JournalDock
 
@@ -17,6 +15,8 @@ const HELP: &str = "JournalDock
   --start                           Start in the background
   --stop                            Stop
   --status                          Show the status
+  --set-port PORT                   Change the port of the application
+  --set-db-port PORT                Change the port of the database
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version";
 
@@ -43,6 +43,8 @@ fn main() -> ExitCode {
         ("--stop", 1) => stop(),
         ("--status", 1) => return status(),
         ("--run", 1) => run(),
+        ("--set-port", 2) => port(&arguments[1]).and_then(|port| set_ports(Some(port), None)),
+        ("--set-db-port", 2) => port(&arguments[1]).and_then(|port| set_ports(None, Some(port))),
         ("--version", 1) => {
             println!("JournalDock {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -68,16 +70,19 @@ fn install(package: Option<PathBuf>) -> Result<()> {
     let visible = std::io::stdout().is_terminal();
     let mut shown = 0;
 
-    supervisor::install(&Paths::discover()?, package.as_deref(), &mut |done, total| {
-        let percent = (done * 100).checked_div(total).unwrap_or(0);
-        if visible && percent != shown {
-            shown = percent;
-            print!("\rDownloading MySQL: {percent}%");
-            let _ = std::io::stdout().flush();
+    supervisor::install(&Paths::discover()?, package.as_deref(), &mut |step| {
+        if let Step::Downloading { done, total } = step {
+            let percent = (done * 100).checked_div(total).unwrap_or(0);
+            if visible && percent != shown {
+                shown = percent;
+                print!("\rDownloading MySQL: {percent}%");
+                let _ = std::io::stdout().flush();
+            }
         }
+        true
     })?;
 
-    println!("{}Done. Run `journaldock --start`.", if shown > 0 { "\n" } else { "" });
+    println!("{}The database is ready.", if shown > 0 { "\n" } else { "" });
     Ok(())
 }
 
@@ -97,29 +102,40 @@ fn start() -> Result<()> {
         return Ok(());
     }
 
-    let io = |error: std::io::Error| Error::Message(format!("JournalDock cannot be started: {error}"));
-    fs::create_dir_all(paths.logs()).map_err(io)?;
-    let log = paths.logs().join("journaldock.log");
-    let output = File::create(&log).map_err(io)?;
-    let mut child = background(env::current_exe().map_err(io)?)
-        .arg("--run")
-        .stdout(output.try_clone().map_err(io)?)
-        .stderr(output)
-        .spawn()
-        .map_err(io)?;
-
-    loop {
-        if child.try_wait().map_err(io)?.is_some() {
+    if !supervisor::is_installed(&paths) {
+        if !std::io::stdin().is_terminal() {
             return Err(Error::Message(
-                fs::read_to_string(&log).unwrap_or_default().trim_end().to_string(),
+                "The database is not installed yet. Use --install first.".into(),
             ));
         }
-        if supervisor::status(&paths)?.application {
-            println!("JournalDock is running at {}", server::url(&Config::load(&paths)?));
-            return Ok(());
+        print!("The database is not installed yet. Download MySQL from its official server now? [Y/n] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
+            return Err(Error::Cancelled);
         }
-        sleep(Duration::from_millis(200));
+        install(None)?;
     }
+
+    let config = supervisor::start_in_background(&paths)?;
+    println!("JournalDock is running at {}", server::url(&config));
+    Ok(())
+}
+
+fn port(text: &OsString) -> Result<u16> {
+    text.to_str()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| Error::Message("A port is a number from 1 to 65535.".into()))
+}
+
+fn set_ports(app: Option<u16>, database: Option<u16>) -> Result<()> {
+    let config = supervisor::set_ports(&Paths::discover()?, app, database)?;
+    println!(
+        "The application uses port {} and the database port {}.",
+        config.app.port, config.database.port
+    );
+    Ok(())
 }
 
 fn stop() -> Result<()> {

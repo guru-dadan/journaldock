@@ -15,12 +15,14 @@ npm ci
 npm run build
 cargo build --release --workspace
 node packaging/package.mjs
-cd dist/JournalDock
-./journaldock --install
-./journaldock --start
 ```
 
-`--install` downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. `--start` prints the address to open, which for now shows the framework's welcome page. Stop it with `./journaldock --stop`.
+The result is in `dist/JournalDock`:
+
+- **Windows and macOS:** open `JournalDock` and click **Start**. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
+- **Ubuntu:** run `./journaldock --install`, then `./journaldock --start`. Stop it with `./journaldock --stop`.
+
+The first start downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. The site shows the framework's welcome page for now.
 
 Everything stays inside that folder, apart from Rust's and Node's own build files. To remove JournalDock, stop it and delete the folder.
 

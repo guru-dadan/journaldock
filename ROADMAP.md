@@ -82,11 +82,11 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 ## Fase 1: Panel, CLI, dan penyiapan
 
 - [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-and-cli.md)
-- [ ] Sekali klik **Jalankan** seperti Laragon: unduh MySQL bila belum ada, siapkan database, nyalakan semuanya, lalu buka browser. Kemajuan terlihat, dapat dibatalkan dan dilanjutkan, dan berkas MySQL dapat dipilih sendiri
+- [x] Sekali klik **Jalankan** seperti Laragon: unduh MySQL bila belum ada, siapkan database, nyalakan semuanya, lalu buka browser. Kemajuan terlihat, dapat dibatalkan dan dilanjutkan, dan berkas MySQL dapat dipilih sendiri
 - [ ] Installer Windows: pilih folder, pintasan, dan uninstaller yang bertanya sebelum menyentuh data. Isinya sama dengan ZIP, tanpa MySQL
 - [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
-- [ ] Periksa bentrokan port dan ganti port dari panel maupun CLI
+- [x] Periksa bentrokan port dan ganti port dari panel maupun CLI
 - [ ] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
 - [ ] CLI lengkap dan layanan systemd di Ubuntu
 - [ ] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama

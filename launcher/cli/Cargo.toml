@@ -5,8 +5,9 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
+# The panel is named JournalDock, which Windows and macOS would treat as the same file as journaldock.
 [[bin]]
-name = "journaldock"
+name = "journaldock-cli"
 path = "src/main.rs"
 
 [dependencies]

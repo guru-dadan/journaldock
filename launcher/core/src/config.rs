@@ -6,7 +6,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Paths;
-use crate::{Context, Error, Result, fail, port};
+use crate::{Context, Error, Result, known, port};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,11 +57,51 @@ impl Config {
         let config: Self = toml::from_str(text)
             .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
 
-        if config.app.port == config.database.port {
-            return fail("The application and database ports in journaldock.toml must be different.");
+        config.checked()
+    }
+
+    fn checked(self) -> Result<Self> {
+        if self.app.port == 0 || self.database.port == 0 {
+            return known("A port is a number from 1 to 65535.", []);
+        }
+        if self.app.port == self.database.port {
+            return known("The application and the database need different ports.", []);
         }
 
-        Ok(config)
+        Ok(self)
+    }
+
+    pub fn with_ports(&self, app: Option<u16>, database: Option<u16>) -> Result<Self> {
+        let mut config = self.clone();
+        config.app.port = app.unwrap_or(config.app.port);
+        config.database.port = database.unwrap_or(config.database.port);
+
+        config.checked()
+    }
+
+    /// Write both ports, keeping the comments and everything else in the file.
+    pub(crate) fn save_ports(&self, paths: &Paths) -> Result<()> {
+        let file = paths.config().join("journaldock.toml");
+        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
+        let mut document: toml_edit::DocumentMut = text
+            .parse()
+            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
+
+        for (table, port) in [("app", self.app.port), ("database", self.database.port)] {
+            if let Some(value) = document[table]["port"].as_value_mut() {
+                let around = value.decor().clone();
+                *value = i64::from(port).into();
+                *value.decor_mut() = around;
+            }
+        }
+
+        let old = file.with_extension("toml.old");
+        write_new(&old, &text)?;
+
+        // Replacing the file in one step keeps the old settings when the computer stops halfway...
+        let unfinished = file.with_extension("toml.new");
+        write_new(&unfinished, &document.to_string())?;
+        fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
     }
 
     /// Write the first configuration with ports that are free right now. An existing file is kept.
@@ -165,6 +205,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths {
             app: home.path().join("app"),
+            command: home.path().join("journaldock"),
             home: home.path().into(),
         };
         fs::create_dir_all(paths.config()).unwrap();
@@ -176,5 +217,21 @@ mod tests {
 
         assert_eq!(first.app_key, Secrets::load(&paths).unwrap().app_key);
         assert_eq!(Config::load(&paths).unwrap().database.memory, Memory::Low);
+
+        let file = paths.config().join("journaldock.toml");
+        fs::write(
+            &file,
+            "# mine\n[app]\nport = 1 # web\n\n[database]\nport = 2\nmemory = \"high\"\n",
+        )
+        .unwrap();
+        let config = Config::load(&paths).unwrap();
+        config.with_ports(Some(8), None).unwrap().save_ports(&paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "# mine\n[app]\nport = 8 # web\n\n[database]\nport = 2\nmemory = \"high\"\n"
+        );
+        assert!(paths.config().join("journaldock.toml.old").exists());
+        assert!(config.with_ports(Some(2), None).is_err());
+        assert!(config.with_ports(Some(0), None).is_err());
     }
 }

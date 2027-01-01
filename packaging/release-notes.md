@@ -7,14 +7,16 @@
 | Mac with Apple Silicon | `macos-arm64.tar.gz` |
 | Mac with Intel | `macos-x64.tar.gz` |
 
-Unpack the file, open a terminal in the `JournalDock` folder, and run:
+**Windows and Mac:** unpack the file, open `JournalDock` in the new folder, and click **Start**. The first time, this downloads MySQL 9.7 from the official MySQL server. To stop everything, choose **Quit** in the menu of the JournalDock icon near the clock.
+
+**Ubuntu Server:** unpack the file and run this in the `JournalDock` folder:
 
 ```sh
 ./journaldock --install
 ./journaldock --start
 ```
 
-`--install` downloads MySQL 9.7 from the official MySQL server. Stop JournalDock with `./journaldock --stop`.
+Stop it with `./journaldock --stop`.
 
 ## Good to know
 

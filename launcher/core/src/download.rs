@@ -1,14 +1,19 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::sync_channel;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
 use crate::config::hex;
-use crate::{Context, Error, Result, fail};
+use crate::{Context, Error, Report, Result, Step, fail, known, step};
+
+/// Give up when a connection stays open but sends nothing for this long.
+const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Download `urls` in turn into `target`, continuing a partial file, and accept only `sha256`.
-pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) -> Result<()> {
     if target.exists() && verify(target, sha256).is_ok() {
         return Ok(());
     }
@@ -17,8 +22,9 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn Fn
     let mut last = Error::Message("There is no download address.".into());
 
     for url in urls {
-        match transfer(url, &partial, progress) {
+        match transfer(url, &partial, report) {
             Ok(()) => {
+                step(report, Step::Checking)?;
                 if let Err(error) = verify(&partial, sha256) {
                     let _ = fs::remove_file(&partial);
                     last = error;
@@ -27,6 +33,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn Fn
 
                 return fs::rename(&partial, target).context("The download cannot be saved");
             }
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(error) => last = error,
         }
     }
@@ -34,18 +41,25 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn Fn
     Err(last)
 }
 
-fn transfer(url: &str, partial: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
     let start = fs::metadata(partial).map(|file| file.len()).unwrap_or(0);
+    step(report, Step::Downloading { done: start, total: 0 })?;
     let mut request = ureq::get(url).header("User-Agent", "JournalDock");
     if start > 0 {
         request = request.header("Range", format!("bytes={start}-"));
     }
 
-    let response = match request.call() {
+    let response = request
+        .config()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .build()
+        .call();
+    let response = match response {
         Ok(response) => response,
         // The partial file is already complete, so let the checksum decide...
         Err(ureq::Error::StatusCode(416)) => return Ok(()),
-        Err(error) => return fail(format!("The download from {url} failed: {error}")),
+        Err(error) => return interrupted(error),
     };
 
     let resumed = response.status().as_u16() == 206;
@@ -63,24 +77,49 @@ fn transfer(url: &str, partial: &Path, progress: &mut dyn FnMut(u64, u64)) -> Re
         .truncate(!resumed)
         .open(partial)
         .context("The download file cannot be created")?;
+
+    // Reading can block for a long time, so it happens elsewhere while this thread notices a cancellation...
+    let (sender, receiver) = sync_channel(16);
     let mut body = response.into_body().into_reader();
-    let mut buffer = vec![0; 256 * 1024];
-
-    loop {
-        let count = body
-            .read(&mut buffer)
-            .context("The download was interrupted; run the command again to continue")?;
-        if count == 0 {
-            break;
+    std::thread::spawn(move || {
+        loop {
+            let mut buffer = vec![0; 256 * 1024];
+            let part = body.read(&mut buffer).map(|count| {
+                buffer.truncate(count);
+                buffer
+            });
+            let last = part.as_ref().map_or(true, Vec::is_empty);
+            if sender.send(part).is_err() || last {
+                break;
+            }
         }
+    });
 
-        file.write_all(&buffer[..count])
-            .context("The download cannot be written to disk")?;
-        done += count as u64;
-        progress(done, total);
+    let mut heard = Instant::now();
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(300)) {
+            Ok(Ok(part)) if part.is_empty() => break,
+            Ok(Ok(part)) => {
+                file.write_all(&part)
+                    .context("The download cannot be written to disk")?;
+                done += part.len() as u64;
+                heard = Instant::now();
+            }
+            Ok(Err(error)) => return interrupted(error),
+            Err(_) if heard.elapsed() > SILENCE_LIMIT => return interrupted("the server stopped responding"),
+            Err(_) => {}
+        }
+        step(report, Step::Downloading { done, total })?;
     }
 
     file.sync_all().context("The download cannot be written to disk")
+}
+
+fn interrupted<T>(reason: impl ToString) -> Result<T> {
+    known(
+        "MySQL could not be downloaded. Check the internet connection, then try again to continue. ({})",
+        [reason.to_string()],
+    )
 }
 
 pub fn verify(file: &Path, expected: &str) -> Result<()> {
@@ -92,38 +131,39 @@ pub fn verify(file: &Path, expected: &str) -> Result<()> {
         return Ok(());
     }
 
-    fail(format!(
+    known(
         "{} is damaged or not the official file (its SHA-256 does not match).",
-        file.display()
-    ))
+        [file.display().to_string()],
+    )
 }
 
 /// Extract an archive without its top folder, keeping only the paths `wanted` accepts.
-pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
+pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
     let file = File::open(archive).context(format!("{} cannot be opened", archive.display()))?;
     let name = archive.to_string_lossy();
 
     if name.ends_with(".zip") {
-        return extract_zip(file, target, wanted);
+        return extract_zip(file, target, wanted, report);
     }
 
     if name.ends_with(".tar.gz") {
-        return extract_tar(flate2::read::GzDecoder::new(file), target, wanted);
+        return extract_tar(flate2::read::GzDecoder::new(file), target, wanted, report);
     }
 
     #[cfg(target_os = "linux")]
     if name.ends_with(".tar.xz") {
-        return extract_tar(liblzma::read::XzDecoder::new(file), target, wanted);
+        return extract_tar(liblzma::read::XzDecoder::new(file), target, wanted, report);
     }
 
     fail(format!("The archive type of {name} is not supported."))
 }
 
-fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
+fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
     let broken = |error: zip::result::ZipError| Error::Message(format!("The ZIP archive is damaged: {error}"));
     let mut archive = zip::ZipArchive::new(file).map_err(broken)?;
 
     for index in 0..archive.len() {
+        step(report, Step::Extracting)?;
         let mut entry = archive.by_index(index).map_err(broken)?;
         let Some(path) = inner_path(Path::new(entry.name().map_err(broken)?.as_ref()))? else {
             continue;
@@ -141,10 +181,11 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<(
     Ok(())
 }
 
-fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
+fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
     let mut archive = tar::Archive::new(reader);
 
     for entry in archive.entries().context("The TAR archive is damaged")? {
+        step(report, Step::Extracting)?;
         let mut entry = entry.context("The TAR archive is damaged")?;
         let path = entry.path().context("The TAR archive is damaged")?.into_owned();
         let Some(path) = inner_path(&path)? else { continue };
@@ -226,9 +267,65 @@ mod tests {
         }
         writer.finish().unwrap();
 
-        extract(&archive, &folder.path().join("out"), |path| path.extension().is_none()).unwrap();
+        extract(
+            &archive,
+            &folder.path().join("out"),
+            |path| path.extension().is_none(),
+            &mut |_| true,
+        )
+        .unwrap();
 
         assert!(folder.path().join("out/bin/run").exists());
         assert!(!folder.path().join("out/bin/run.pdb").exists());
+    }
+
+    #[test]
+    fn a_cancelled_download_continues_where_it_stopped() {
+        const SIZE: usize = 3_000_000;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = vec![0; 2000];
+                let length = stream.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..length]).to_lowercase();
+                let start = request
+                    .split_once("bytes=")
+                    .and_then(|(_, rest)| rest.split('-').next()?.parse().ok());
+                let (status, start) = match start {
+                    Some(start) => ("206 Partial Content", start),
+                    None => ("200 OK", 0),
+                };
+                let length = SIZE - start;
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
+                let _ = stream.write_all(&vec![b'a'; length]);
+            }
+        });
+
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("a.zip");
+        let sha256 = hex(&Sha256::digest(vec![b'a'; SIZE]));
+        let urls = [url];
+
+        let cancelled = fetch(
+            &urls,
+            &target,
+            &sha256,
+            &mut |step| !matches!(step, Step::Downloading { done, .. } if done > 500_000),
+        );
+        assert!(matches!(cancelled, Err(Error::Cancelled)));
+        let kept = fs::metadata(target.with_extension("part")).unwrap().len();
+        assert!(kept > 500_000);
+
+        let mut first = None;
+        fetch(&urls, &target, &sha256, &mut |step| {
+            if let Step::Downloading { done, .. } = step {
+                first.get_or_insert(done);
+            }
+            true
+        })
+        .unwrap();
+        assert_eq!(first, Some(kept));
+        assert!(verify(&target, &sha256).is_ok());
     }
 }

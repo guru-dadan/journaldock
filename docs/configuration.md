@@ -51,7 +51,7 @@ Database passwords and cloud keys are in `secrets.toml`, so `journaldock.toml` i
 - Changes apply after the services restart. The panel offers to do that.
 - `journaldock --check-config` checks the files without running anything.
 - Mistakes are reported with the line number and how to fix them. JournalDock doesn't run with a wrong configuration and doesn't guess values.
-- Before the panel or CLI writes, a copy of the old file is kept. Your comments are preserved.
+- Before the panel or CLI writes, the old file is kept as `journaldock.toml.old`. Your comments are preserved.
 - Changing `source` or `driver` in the file **doesn't move any data**. If the new place is empty while the old one has data, JournalDock stops and points to the move feature.
 
 ## Settings that aren't here

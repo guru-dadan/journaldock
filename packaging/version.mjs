@@ -4,9 +4,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const versions = ['Cargo.toml', 'launcher/core/Cargo.toml', 'launcher/cli/Cargo.toml'].map(
-    (file) => readFileSync(path.join(root, file), 'utf8').match(/^version = "(.+)"$/m)?.[1],
-);
+const files = ['Cargo.toml', 'launcher/core/Cargo.toml', 'launcher/cli/Cargo.toml', 'launcher/panel/Cargo.toml'];
+const versions = files.map((file) => readFileSync(path.join(root, file), 'utf8').match(/^version = "(.+)"$/m)?.[1]);
 const [version] = versions;
 const tag = process.argv[2];
 
