@@ -336,7 +336,7 @@ mod windows {
     use sha2::{Digest, Sha256};
 
     use crate::config::hex;
-    use crate::{Context, Result, fail};
+    use crate::{Result, fail};
 
     /// A folder link that needs no administrator rights. It only points to `home` and holds no data.
     pub fn link(home: &Path) -> Result<PathBuf> {
@@ -345,14 +345,7 @@ mod windows {
             return Ok(link);
         }
 
-        // This removes an outdated link, never the folder it points to, and fails on a folder with contents...
-        let _ = fs::remove_dir(&link);
-        let parent = link.parent().unwrap_or(&link);
-        fs::create_dir_all(parent).context(format!("{} cannot be created", parent.display()))?;
-        let created = junction::create(home, &link);
-
-        // Other users of this computer can write here too, so trust the link only after following it...
-        if created.is_err() || !leads_to(&link, home) {
+        if !connect(&link, home) {
             return fail(format!(
                 "MySQL cannot read the special letters in {}. Move JournalDock to a folder on a local drive \
                  whose name only uses the letters A-Z, such as D:\\JournalDock.",
@@ -361,6 +354,21 @@ mod windows {
         }
 
         Ok(link)
+    }
+
+    fn connect(link: &Path, home: &Path) -> bool {
+        // Another installation that stops now can remove the shared parent folder in between, so try again...
+        (0..20).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            // This removes an outdated link, never the folder it points to, and fails on a folder with contents...
+            let _ = fs::remove_dir(link);
+            let _ = link.parent().map(fs::create_dir_all);
+
+            // Other users of this computer can write here too, so trust the link only after following it...
+            junction::create(home, link).is_ok() && leads_to(link, home)
+        })
     }
 
     pub fn unlink(home: &Path) {
@@ -414,8 +422,7 @@ mod windows {
             fs::create_dir(&home).unwrap();
             fs::create_dir(&other).unwrap();
             let path = location(&home).unwrap();
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            junction::create(&other, &path).unwrap();
+            assert!(connect(&path, &other));
 
             assert!(leads_to(&link(&home).unwrap(), &home));
             assert!(other.exists());
