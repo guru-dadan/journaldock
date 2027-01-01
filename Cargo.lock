@@ -2284,7 +2284,7 @@ dependencies = [
  "base64 0.22.1",
  "ctrlc",
  "flate2",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "libc",
  "liblzma",
  "serde",
