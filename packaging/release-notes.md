@@ -2,12 +2,12 @@
 
 | System | File |
 | --- | --- |
-| Windows 10 or later | `windows-x64.zip` |
+| Windows 10 or later | `windows-x64-setup.exe`, or `windows-x64.zip` without an installer |
 | Ubuntu Server | `linux-x64.tar.gz` |
-| Mac with Apple Silicon | `macos-arm64.tar.gz` |
-| Mac with Intel | `macos-x64.tar.gz` |
+| Mac with Apple Silicon | `macos-arm64.dmg` |
+| Mac with Intel | `macos-x64.dmg` |
 
-**Windows and Mac:** unpack the file, open `JournalDock` in the new folder, and click **Start**. The first time, this downloads MySQL 9.7 from the official MySQL server. To stop everything, choose **Quit** in the menu of the JournalDock icon near the clock.
+**Windows:** run the installer, or unpack the ZIP and open `JournalDock` in the new folder. **Mac:** open the file and drag JournalDock to Applications, then open it there. Click **Start**. The first time, this downloads MySQL 9.7 from the official MySQL server. To stop everything, choose **Quit** in the menu of the JournalDock icon near the clock.
 
 **Ubuntu Server:** unpack the file and run this in the `JournalDock` folder:
 
@@ -20,8 +20,8 @@ Stop it with `./journaldock --stop`.
 
 ## Good to know
 
-- The files aren't signed by Microsoft or Apple yet, so Windows and macOS may warn about them or block them. On a Mac, check the file as described below, then run `xattr -dr com.apple.quarantine JournalDock` in the folder that contains it.
-- It can't update itself, and a later version may not be able to read its data.
+- The files aren't signed by Microsoft or Apple yet, so Windows and macOS may warn about them or block them. On a Mac, check the file as described below, then run `xattr -dr com.apple.quarantine /Applications/JournalDock.app`.
+- It can't update itself. To change versions, make a backup, uninstall, install the new version, and restore the backup.
 - It has not been tried on a Mac outside GitHub's test machines.
 
 ## Check your download

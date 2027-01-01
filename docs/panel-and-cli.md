@@ -1,6 +1,6 @@
 # Panel and CLI
 
-> **What works now:** the panel with one-click start, stop, and changing ports, and the commands `--install`, `--start`, `--stop`, `--status`, `--set-port`, and `--set-db-port`. Everything marked *planned* below is still a design, and so are the other commands.
+> **What works now:** the panel with one-click start, stop, changing ports, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--quit`, `--status`, `--set-port`, `--set-db-port`, `--backup`, and `--restore`. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
@@ -19,11 +19,17 @@ One click is enough, like in Laragon. **Start** does everything that is still mi
 
 Later, **Start** only does steps 3 and 4. Someone without internet can choose a MySQL file that was already downloaded.
 
-*Planned:* on Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL. The installer asks for a folder, adds shortcuts, and puts everything in that one folder. The uninstaller asks before it touches any data.
+On Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL.
+
+- The installer needs no administrator rights. It asks for a folder (`C:\JournalDock` unless you change it), puts everything there, adds shortcuts, and lets only you and administrators open the folder.
+- It refuses to install over an existing JournalDock. Back up, uninstall, and install the new version instead, until updates work.
+- The uninstaller stops JournalDock and asks whether to delete the data as well. If you don't choose that, the `data` folder stays, and installing into the same folder uses it again.
+
+On macOS, drag JournalDock from the `.dmg` to Applications. Its data is in `~/Library/Application Support/JournalDock/`, and stays there when the application is deleted.
 
 ### Contents
 
-The panel shows whether the database and the application run, and on which port. Its buttons are **Start** or **Stop**, **Open in browser**, **Change ports**, **Open logs**, and **About**.
+The panel shows whether the database and the application run, and on which port. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Change ports**, **Open logs**, and **About**.
 
 *Planned:*
 
@@ -32,7 +38,7 @@ The panel shows whether the database and the application run, and on which port.
 | Database | Version | Use another server |
 | Background workers | Queue and scheduler | Restart |
 | Storage | Active location, free space when known, and the last test result | Change location, Test connection |
-| Backup | Time and size of the last backup | Back up now, Restore, Open folder |
+| Backup | Time and size of the last backup | Open folder |
 | Updates | Current version, latest version, and the last update's result | Check, Update, Go back to the previous version |
 
 Status comes from a real check: the panel connects to MySQL and opens the application's `/up` address. A process that exists doesn't necessarily work.
@@ -52,7 +58,8 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | `journaldock --database` | Show, test, change, and move the database |
 | `journaldock --check-config` | Check the configuration files |
 | `journaldock --storage` | Show, test, change, and move the file location |
-| `journaldock --backup`, `--restore <file>` | Back up and restore |
+| `journaldock --backup [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--restore` asks first; `--yes` skips the question |
+| `journaldock --quit` | Stop everything and close the panel |
 | `journaldock --rollback` | Go back to the version before the update |
 
 `--install` doesn't register a systemd service yet, and `--status` doesn't show the workers yet. In a terminal, `--start` offers to install the database when it is missing.

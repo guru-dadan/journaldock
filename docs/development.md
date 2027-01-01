@@ -15,11 +15,11 @@ cargo build --release --workspace
 node packaging/package.mjs
 ```
 
-The result is in `dist/JournalDock/`. To use another folder, add it to the last command.
+The result is in `dist/JournalDock/`; on macOS that folder holds `JournalDock.app`. To use another folder, add it to the last command.
 
 ## Running it
 
-On Windows and macOS, open `JournalDock` in the package folder. Without the panel, use the command line program there:
+On Windows and macOS, open `JournalDock` in the package folder. Without the panel, use the command line program there (on macOS, in `JournalDock.app/Contents/MacOS/`):
 
 ```sh
 ./journaldock-cli --install     # download MySQL and prepare the data
@@ -45,7 +45,7 @@ On Ubuntu, the same program is called `journaldock`. Windows and macOS would tre
 Releases are built by [release.yml](../.github/workflows/release.yml), which reuses the CI jobs. The archives that get published are the ones that were unpacked, started, and tested on all four systems.
 
 1. Set the same version in `Cargo.toml` and in the `Cargo.toml` of `launcher/core`, `launcher/cli`, and `launcher/panel`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main`.
-2. To try the packages first, run the **Release** workflow by hand from the Actions tab. It keeps the archives with that run and publishes nothing.
+2. To try the packages first, run the **Release** workflow by hand from the Actions tab. It publishes nothing. Every CI run keeps its packages for a week, as `package-…` at the bottom of the run's page.
 3. Push a tag with the same version:
 
     ```sh
@@ -57,4 +57,4 @@ If every system passes, the workflow publishes a GitHub pre-release with the arc
 
 Signed manifests and updates are planned in [Backup and updates](backup-and-updates.md).
 
-To make the same archive on your own computer, run `node packaging/archive.mjs` after building a package. It refuses a folder that has already been installed, because that holds passwords.
+To make the same files on your own computer, run `node packaging/archive.mjs` after building a package. On Windows this also builds the installer when [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed. It refuses a folder that has already been installed, because that holds passwords.

@@ -1,30 +1,49 @@
-// Pack a folder made by package.mjs into the file people download, next to that folder.
+// Pack a folder made by package.mjs into the files people download, next to that folder.
 // Usage: node packaging/archive.mjs [package folder]
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const folder = path.resolve(process.argv[2] ?? path.join(root, 'dist', 'JournalDock'));
-const windows = process.platform === 'win32';
-const system = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
+const output = path.dirname(folder);
 
 if (['data', 'mysql'].some((name) => existsSync(path.join(folder, name)))) {
     console.error(`${folder} has already been used and may contain passwords. Build a new package first.`);
     process.exit(1);
 }
 
+const run = (program, options) =>
+    execFileSync(program, options, { cwd: output, stdio: ['ignore', 'ignore', 'inherit'] });
 const version = execFileSync(process.execPath, [path.join(root, 'packaging', 'version.mjs')], {
     encoding: 'utf8',
 }).trim();
-const name = `JournalDock-${version}-${system}-${process.arch}.${windows ? 'zip' : 'tar.gz'}`;
+const name = (system, ending) => `JournalDock-${version}-${system}-${process.arch}${ending}`;
 
-// Windows has its own tar, which can write ZIP files. The one from Git can't.
-const tar = windows ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
-execFileSync(tar, [windows ? '-acf' : '-czf', name, path.basename(folder)], {
-    cwd: path.dirname(folder),
-    env: { ...process.env, COPYFILE_DISABLE: '1' }, // Keeps macOS from adding ._ files.
-    stdio: 'inherit',
-});
+if (process.platform === 'win32') {
+    // Windows has its own tar, which can write ZIP files. The one from Git can't.
+    const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+    run(tar, ['-acf', name('windows', '.zip'), path.basename(folder)]);
+    console.log(path.join(output, name('windows', '.zip')));
 
-console.log(path.join(path.dirname(folder), name));
+    const compiler = [process.env['ProgramFiles(x86)'], path.join(process.env.LOCALAPPDATA ?? '', 'Programs')]
+        .map((base) => path.join(base ?? '', 'Inno Setup 6', 'ISCC.exe'))
+        .find((file) => existsSync(file));
+    if (compiler) {
+        const script = path.join(root, 'packaging', 'windows-installer.iss');
+        run(compiler, ['/Q', `/DVersion=${version}`, `/DSource=${folder}`, `/DOutput=${output}`, script]);
+        console.log(path.join(output, name('windows', '-setup.exe')));
+    } else {
+        console.error('The installer was not built, because Inno Setup 6 was not found.');
+    }
+} else if (process.platform === 'darwin') {
+    // People drag the application onto this link to install it.
+    const link = path.join(folder, 'Applications');
+    if (!existsSync(link)) symlinkSync('/Applications', link);
+    const image = name('macos', '.dmg');
+    run('hdiutil', ['create', '-volname', 'JournalDock', '-srcfolder', folder, '-format', 'UDZO', '-ov', image]);
+    console.log(path.join(output, image));
+} else {
+    run('tar', ['-czf', name('linux', '.tar.gz'), path.basename(folder)]);
+    console.log(path.join(output, name('linux', '.tar.gz')));
+}

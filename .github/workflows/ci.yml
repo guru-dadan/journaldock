@@ -5,11 +5,6 @@ on:
         branches: [main]
     pull_request:
     workflow_call:
-        inputs:
-            upload:
-                description: Keep the tested packages for a release
-                type: boolean
-                default: false
 
 permissions:
     contents: read
@@ -70,34 +65,24 @@ jobs:
                   node packaging/archive.mjs
 
             - name: Unpack it in a folder with special letters
-              run: |
-                  mkdir "$RUNNER_TEMP/Jurnal Ünïcode 日本"
-                  cp dist/JournalDock-* "$RUNNER_TEMP/Jurnal Ünïcode 日本/"
-                  cd "$RUNNER_TEMP/Jurnal Ünïcode 日本"
-                  if [ "$RUNNER_OS" = Windows ]; then tar=/c/Windows/System32/tar.exe; else tar=tar; fi
-                  "$tar" -xf JournalDock-*
-                  if [ "$RUNNER_OS" = Linux ]; then cli=journaldock; else cli=journaldock-cli; fi
-                  echo "CLI=./$cli" >> "$GITHUB_ENV"
+              run: bash .github/scripts/package.sh unpack dist
 
             - name: Install and start the package
-              working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
               run: |
                   "$CLI" --install
                   "$CLI" --start
                   "$CLI" --status
-                  port=$(awk '/^\[app\]/ { app = 1 } app && /^port/ { print $3; exit }' data/config/journaldock.toml)
-                  curl --fail --silent --show-error --output /dev/null "http://localhost:$port/"
+                  bash .github/scripts/package.sh visit
 
             - name: Open the panel, then close it by force
               if: runner.os != 'Linux'
-              working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
               run: |
-                  ./JournalDock &
+                  "$PROGRAMS/JournalDock" &
                   panel=$!
                   sleep 10
                   kill -0 "$panel"
                   # A second one must show the first one and close by itself.
-                  ./JournalDock &
+                  "$PROGRAMS/JournalDock" &
                   second=$!
                   sleep 5
                   if kill -0 "$second" 2>/dev/null; then echo 'The second panel is still open.'; exit 1; fi
@@ -109,8 +94,7 @@ jobs:
                   fi
                   kill -9 "$panel"
                   # The site must stay up without the panel.
-                  port=$(awk '/^\[app\]/ { app = 1 } app && /^port/ { print $3; exit }' data/config/journaldock.toml)
-                  curl --fail --silent --show-error --output /dev/null "http://localhost:$port/"
+                  bash .github/scripts/package.sh visit
 
             - uses: actions/upload-artifact@v7
               if: runner.os != 'Linux' && !cancelled()
@@ -119,31 +103,120 @@ jobs:
                   path: ${{ runner.temp }}/panel.png
                   if-no-files-found: warn
 
+            - name: Back up, change, and restore the data
+              run: |
+                  bash .github/scripts/package.sh fill
+                  bash .github/scripts/package.sh show | tee "$RUNNER_TEMP/expected.txt"
+                  "$CLI" --backup "$RUNNER_TEMP/backup.zip"
+                  echo changed > "$DATA/data/files/private/1/Sub/a.bin"
+                  echo new > "$DATA/data/files/private/new"
+                  "$CLI" --restore "$RUNNER_TEMP/backup.zip" --yes
+                  bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
+                  bash .github/scripts/package.sh visit
+
+            # This only holds the sample data above and passwords that exist nowhere else.
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: backup-${{ matrix.os }}
+                  path: |
+                      ${{ runner.temp }}/backup.zip
+                      ${{ runner.temp }}/expected.txt
+                  retention-days: 1
+                  if-no-files-found: error
+
             - name: Test the application on the packaged MySQL
               run: |
-                  home="$RUNNER_TEMP/Jurnal Ünïcode 日本/JournalDock"
-                  password=$(sed -n 's/^database_root_password = "\(.*\)"$/\1/p' "$home/data/config/secrets.toml")
+                  password=$(sed -n 's/^database_root_password = "\(.*\)"$/\1/p' "$DATA/data/config/secrets.toml")
                   echo "::add-mask::$password"
-                  port=$(awk '/^\[database\]/ { db = 1 } db && /^port/ { print $3; exit }' "$home/data/config/journaldock.toml")
-                  MYSQL_PWD=$password "$home/mysql/bin/mysql" -h127.0.0.1 -P"$port" -uroot -e 'CREATE DATABASE journaldock_test'
+                  port=$(awk '/^\[database\]/ { db = 1 } db && /^port/ { print $3; exit }' "$DATA/data/config/journaldock.toml")
+                  MYSQL_PWD=$password "$DATA/mysql/bin/mysql" -h127.0.0.1 -P"$port" -uroot -e 'CREATE DATABASE journaldock_test'
                   DATABASE_URL="mysql://root:$password@127.0.0.1:$port/journaldock_test" cargo test -p journaldock-server
 
             - name: Stop the package
-              working-directory: ${{ runner.temp }}/Jurnal Ünïcode 日本/JournalDock
               run: |
                   "$CLI" --stop
-                  if grep 'was killed' data/logs/journaldock.log; then exit 1; fi
+                  if grep 'was killed' "$DATA/data/logs/journaldock.log"; then exit 1; fi
+
+            - name: Install and uninstall on Windows
+              if: runner.os == 'Windows'
+              env:
+                  MSYS2_ARG_CONV_EXCL: '*'
+              run: |
+                  silent=(/VERYSILENT /SUPPRESSMSGBOXES /NORESTART)
+                  setup=$(ls dist/JournalDock-*-setup.exe)
+                  "$setup" "${silent[@]}" '/LOG=setup.log'
+                  installed=/c/JournalDock
+                  icacls 'C:\JournalDock'
+                  if icacls 'C:\JournalDock' | grep -E 'BUILTIN.Users|Authenticated Users'; then exit 1; fi
+                  # Installing over it must be refused.
+                  if "$setup" "${silent[@]}"; then echo 'It was installed twice.'; exit 1; fi
+
+                  cp -r "$DATA/mysql" "$installed/mysql"
+                  cli="$installed/journaldock-cli.exe"
+                  "$cli" --restore "$(cygpath -w "$RUNNER_TEMP/backup.zip")" --yes
+                  "$cli" --start
+                  DATA=$installed bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
+                  "$installed/JournalDock.exe" &
+                  sleep 5
+
+                  "$installed/unins000.exe" "${silent[@]}"
+                  for _ in $(seq 60); do [ -e "$installed/unins000.exe" ] || break; sleep 1; done
+                  ls -a "$installed"
+                  test ! -e "$installed/JournalDock.exe"
+                  test ! -e "$installed/mysql"
+                  test -e "$installed/data/mysql"
+                  test -e "$installed/data/config/secrets.toml"
 
             - uses: actions/upload-artifact@v7
-              if: inputs.upload
               with:
                   name: package-${{ matrix.os }}
                   path: dist/JournalDock-*
+                  retention-days: 7
                   if-no-files-found: error
 
             - name: Show logs
               if: failure()
-              run: tail -n 50 "$RUNNER_TEMP/Jurnal Ünïcode 日本/JournalDock"/data/logs/*.log "$RUNNER_TEMP/Jurnal Ünïcode 日本/JournalDock"/data/mysql/*.err || true
+              run: |
+                  cat setup.log || true
+                  for folder in "$DATA" /c/JournalDock; do tail -n 50 "$folder"/data/logs/*.log "$folder"/data/mysql/*.err || true; done
+
+    moved:
+        name: Move data (${{ matrix.from }} to ${{ matrix.os }})
+        needs: portable
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { from: windows-2022, os: ubuntu-22.04 }
+                    - { from: windows-2022, os: macos-15 }
+                    - { from: ubuntu-22.04, os: windows-2022 }
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/download-artifact@v8
+              with:
+                  name: package-${{ matrix.os }}
+                  path: package
+
+            - uses: actions/download-artifact@v8
+              with:
+                  name: backup-${{ matrix.from }}
+                  path: backup
+
+            - name: Unpack the package
+              run: bash .github/scripts/package.sh unpack package
+
+            - name: Restore the backup and compare the data
+              run: |
+                  "$CLI" --restore backup/backup.zip --yes
+                  "$CLI" --start
+                  bash .github/scripts/package.sh visit
+                  bash .github/scripts/package.sh show | diff backup/expected.txt -
+                  "$CLI" --stop
 
     frontend:
         name: Frontend
