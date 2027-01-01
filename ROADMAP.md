@@ -95,9 +95,9 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Panel untuk Linux desktop dengan nama `journaldock-gui`, sesudah layanan systemd: paket yang sama dengan server, entri di menu aplikasi, ikon tray bila desktopnya mendukung, dan uji tampilan di CI. Distro lain menyusul setelah ada pengujinya
 - [x] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
 - [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
-- [ ] Cadangan dengan kata sandi
+- [x] Cadangan dengan kata sandi
 - [x] Tangkapan layar panel macOS dari GitHub Actions di setiap perubahan
-- [ ] Pesan galat yang dapat dipahami orang awam
+- [x] Pesan galat yang dapat dipahami orang awam, dengan halaman pemecahan masalah
 
 **Selesai bila** orang nonteknis dapat memasang, mengganti port, mencadangkan, dan memindahkan JournalDock tanpa bantuan, serta data berhasil dipindah dari MySQL bawaan ke server lain dan kembali lagi.
 

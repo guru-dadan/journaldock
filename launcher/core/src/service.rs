@@ -5,6 +5,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -12,7 +13,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use crate::paths::Paths;
-use crate::{Context, Error, Result, fail, supervisor};
+use crate::{Context, Error, Result, known, supervisor};
 
 const NAME: &str = "journaldock.service";
 const UNIT: &str = "/etc/systemd/system/journaldock.service";
@@ -62,10 +63,13 @@ pub fn is_internal() -> bool {
 /// Choose the user for the service, and make sure that this user can read the program and write the data.
 pub fn prepare(paths: &Paths) -> Result<String> {
     if !Path::new("/run/systemd/system").exists() {
-        return fail("This system does not use systemd, so JournalDock cannot be registered as a service.");
+        return known(
+            "This system does not use systemd, so JournalDock cannot be registered as a service.",
+            [],
+        );
     }
     if paths.home.to_string_lossy().contains(['\n', '\r']) {
-        return fail("The name of the JournalDock folder cannot contain a line break.");
+        return known("The name of the JournalDock folder cannot contain a line break.", []);
     }
 
     let service = Service::find();
@@ -73,10 +77,10 @@ pub fn prepare(paths: &Paths) -> Result<String> {
         && !service.belongs_to(paths)
         && service.home.join("data").exists()
     {
-        return fail(format!(
+        return known(
             "Another JournalDock is already registered as a service, in {}. Remove that one first with --remove-service.",
-            service.home.display()
-        ));
+            [service.home.display().to_string()],
+        );
     }
 
     let registered = service
@@ -103,15 +107,15 @@ pub fn prepare(paths: &Paths) -> Result<String> {
 
     let server = crate::server::program(paths);
     if !succeeds(as_user(&user, "test").arg("-x").arg(&server)) {
-        return fail(format!(
-            "The user {user} cannot read the folder {}. Move it to a place such as /opt and try again.",
-            paths.home.display()
-        ));
+        return known(
+            "The user {} cannot read the folder {}. Move it to a place such as /opt and try again.",
+            [user, paths.home.display().to_string()],
+        );
     }
 
     // Everything else stays as it is, so that the service cannot change its own program...
     for folder in [paths.data(), paths.mysql()] {
-        fs::create_dir_all(&folder).context(format!("{} cannot be created", folder.display()))?;
+        fs::create_dir_all(&folder).at("{} cannot be created.", &folder)?;
         execute(
             Command::new("chown")
                 .args(["--recursive", "--no-dereference", "--from=0", &format!("{user}:"), "--"])
@@ -142,7 +146,7 @@ fn user_name(id: u32) -> Option<String> {
 
 /// Write the service, and let it start with the computer from now on.
 pub fn register(paths: &Paths, user: &str) -> Result<()> {
-    fs::write(UNIT, unit(&paths.command, &paths.home, user)).context(format!("{UNIT} cannot be written"))?;
+    fs::write(UNIT, unit(&paths.command, &paths.home, user)).at("{} cannot be written.", UNIT)?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", NAME])
 }
@@ -150,7 +154,7 @@ pub fn register(paths: &Paths, user: &str) -> Result<()> {
 /// Stop the service and forget about it. The program and its data stay.
 pub fn remove() -> Result<()> {
     systemctl(&["disable", "--now", NAME])?;
-    fs::remove_file(UNIT).context(format!("{UNIT} cannot be deleted"))?;
+    fs::remove_file(UNIT).at("{} cannot be deleted.", UNIT)?;
 
     systemctl(&["daemon-reload"])
 }
@@ -210,9 +214,10 @@ pub fn start(paths: &Paths) -> Result<()> {
             return Err(Error::Known(notice));
         }
         if succeeds(Command::new("systemctl").args(["is-failed", "--quiet", NAME])) {
-            return fail(format!(
-                "JournalDock did not start. Run this to see why: journalctl -u {NAME}"
-            ));
+            return known(
+                "JournalDock did not start. Run this to see why: journalctl -u {}",
+                [NAME.into()],
+            );
         }
         sleep(Duration::from_millis(200));
     }
@@ -222,14 +227,26 @@ pub fn stop() -> Result<()> {
     systemctl(&["stop", NAME])
 }
 
-/// Run this program again as the service's user.
-pub fn run_as(paths: &Paths, user: &str, arguments: &[impl AsRef<OsStr>]) -> Result<ExitStatus> {
-    as_user(user, &paths.command)
+/// Run this program again as the service's user. `input` takes the place of the standard input.
+pub fn run_as(paths: &Paths, user: &str, arguments: &[impl AsRef<OsStr>], input: Option<&str>) -> Result<ExitStatus> {
+    let context = "JournalDock cannot be started as another user.";
+    let mut child = as_user(user, &paths.command)
         .args(arguments)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
         .env("JOURNALDOCK_HOME", &paths.home)
         .env(INTERNAL, "1")
-        .status()
-        .context("JournalDock cannot be started as another user")
+        .spawn()
+        .context(context)?;
+    if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
+        // When it stopped already, its exit status says so...
+        let _ = writeln!(pipe, "{input}");
+    }
+
+    child.wait().context(context)
 }
 
 fn as_user(user: &str, program: impl AsRef<OsStr>) -> Command {
@@ -245,15 +262,15 @@ fn systemctl(arguments: &[&str]) -> Result<()> {
 
 fn execute(command: &mut Command) -> Result<()> {
     let name = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().context(format!("{name} cannot be started"))?;
+    let output = command.output().at("{} cannot be started.", &name)?;
     if output.status.success() {
         return Ok(());
     }
 
-    fail(format!(
-        "{name} failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    ))
+    known(
+        "{} failed: {}",
+        [name, String::from_utf8_lossy(&output.stderr).trim().to_owned()],
+    )
 }
 
 fn succeeds(command: &mut Command) -> bool {

@@ -25,6 +25,31 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Opening a protected backup takes many seconds without this...
+[profile.dev.package.scrypt]
+debug = false
+opt-level = 3
+
+[profile.dev.package.salsa20]
+debug = false
+opt-level = 3
+
+[profile.dev.package.sha2]
+debug = false
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+debug = false
+opt-level = 3
+
+[profile.dev.package.chacha20]
+debug = false
+opt-level = 3
+
+[profile.dev.package.poly1305]
+debug = false
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = "thin"

@@ -7,6 +7,7 @@ pub mod disk;
 pub mod download;
 pub mod external;
 pub mod language;
+pub mod locked;
 pub mod moving;
 pub mod mysql;
 pub mod paths;
@@ -18,31 +19,64 @@ pub mod service;
 pub mod supervisor;
 mod worker;
 
+use std::path::Path;
+
 use language::{Language, fill};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
-    Message(String),
-    /// An error that people meet often enough to translate.
-    #[error("{0}")]
     Known(Notice),
-    #[error("{context}: {source}")]
-    Io { context: String, source: std::io::Error },
+    /// Something the system refused. Only the log and the command line show the system's own words.
+    #[error("{} ({source})", because(.notice, .source))]
+    Io { notice: Notice, source: std::io::Error },
     #[error("Cancelled.")]
     Cancelled,
 }
 
 impl Error {
+    pub fn known(text: &str, values: impl IntoIterator<Item = String>) -> Self {
+        Self::Known(Notice::new(text, values))
+    }
+
+    /// What to tell people who may not be technical.
     pub fn notice(&self) -> Notice {
         match self {
             Self::Known(notice) => notice.clone(),
-            other => Notice {
-                text: other.to_string(),
-                values: Vec::new(),
-            },
+            Self::Io { notice, source } => because(notice, source),
+            Self::Cancelled => Notice::new("Cancelled.", []),
         }
+    }
+}
+
+/// Add why the system refused something, and what helps against it.
+fn because(notice: &Notice, source: &std::io::Error) -> Notice {
+    use std::io::ErrorKind::{
+        BrokenPipe, ConnectionAborted, ConnectionRefused, ConnectionReset, NotADirectory, NotFound, PermissionDenied,
+        QuotaExceeded, ReadOnlyFilesystem, StorageFull, TimedOut,
+    };
+
+    // Windows has its own numbers for a file that is open or locked elsewhere...
+    let in_use = cfg!(windows) && matches!(source.raw_os_error(), Some(32 | 33));
+    let cause = match source.kind() {
+        _ if in_use => "Another program is using it. Close that program, then try again.",
+        PermissionDenied => {
+            "Access is denied. Close programs that may be using it, and check whether you may change this folder."
+        }
+        NotFound | NotADirectory => "It is missing. Check whether it was moved or deleted.",
+        StorageFull | QuotaExceeded => "The disk is full. Make some room, then try again.",
+        ReadOnlyFilesystem => "The disk cannot be written. Move JournalDock to another disk.",
+        BrokenPipe | ConnectionAborted | ConnectionRefused | ConnectionReset | TimedOut => {
+            "The connection was lost. Try again."
+        }
+        _ => "The log has the details. Try again, and restart the computer if that does not help.",
+    };
+
+    Notice {
+        cause: Some(cause.into()),
+        log: notice.log || cause.starts_with("The log"),
+        ..notice.clone()
     }
 }
 
@@ -51,19 +85,39 @@ impl Error {
 pub struct Notice {
     text: String,
     values: Vec<String>,
+    /// A sentence after the text, when the system refused something.
+    #[serde(default)]
+    cause: Option<String>,
+    /// Whether the logs explain more.
+    #[serde(default)]
+    pub log: bool,
 }
 
 impl Notice {
+    fn new(text: &str, values: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            text: text.into(),
+            values: values.into_iter().collect(),
+            cause: None,
+            log: false,
+        }
+    }
+
     pub fn translated(&self, language: Language) -> String {
         let values: Vec<_> = self.values.iter().map(|value| language.translate(value)).collect();
+        let mut text = fill(&language.translate(&self.text), &values);
+        if let Some(cause) = &self.cause {
+            text.push(' ');
+            text.push_str(&language.translate(cause));
+        }
 
-        fill(&language.translate(&self.text), &values)
+        text
     }
 }
 
 impl std::fmt::Display for Notice {
     fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-        formatter.write_str(&fill(&self.text, &self.values))
+        formatter.write_str(&self.translated(Language::English))
     }
 }
 
@@ -126,26 +180,67 @@ pub(crate) fn step(report: &mut Report, step: Step) -> Result<()> {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-pub(crate) fn fail<T>(message: impl Into<String>) -> Result<T> {
-    Err(Error::Message(message.into()))
+/// Every text needs a translation in `lang/id.json`. Say what happened, and what people can do about it.
+pub fn known<T>(text: &str, values: impl IntoIterator<Item = String>) -> Result<T> {
+    Err(Error::known(text, values))
 }
 
-pub(crate) fn known<T>(text: &str, values: impl IntoIterator<Item = String>) -> Result<T> {
-    Err(Error::Known(Notice {
-        text: text.into(),
-        values: values.into_iter().collect(),
-    }))
+/// An error that only the log at `file` explains. The text has one `{}` for it.
+pub(crate) fn logged<T>(text: &str, file: &Path) -> Result<T> {
+    let mut notice = Notice::new(text, [file.display().to_string()]);
+    notice.log = true;
+
+    Err(Error::Known(notice))
 }
 
-pub(crate) trait Context<T> {
-    fn context(self, context: impl Into<String>) -> Result<T>;
+pub trait Context<T> {
+    fn context(self, text: &str) -> Result<T>;
+    /// The same for a text with one `{}`, which is a file, a folder, or a program.
+    fn at(self, text: &str, place: impl AsRef<Path>) -> Result<T>;
 }
 
 impl<T> Context<T> for std::io::Result<T> {
-    fn context(self, context: impl Into<String>) -> Result<T> {
+    fn context(self, text: &str) -> Result<T> {
         self.map_err(|source| Error::Io {
-            context: context.into(),
+            notice: Notice::new(text, []),
             source,
         })
+    }
+
+    fn at(self, text: &str, place: impl AsRef<Path>) -> Result<T> {
+        self.map_err(|source| Error::Io {
+            notice: Notice::new(text, [place.as_ref().display().to_string()]),
+            source,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error as IoError, ErrorKind};
+
+    use super::*;
+
+    #[test]
+    fn a_refusal_of_the_system_is_explained() {
+        let error = |source| Err::<(), _>(source).at("{} cannot be read.", "a.txt").unwrap_err();
+
+        let full = error(IoError::from(ErrorKind::StorageFull));
+        let text = full.notice().translated(Language::Indonesian);
+        assert!(text.contains("a.txt") && text.contains("penuh"), "{text}");
+        assert!(!full.notice().log);
+
+        // The system's own words are only for the log and the command line...
+        let strange = error(IoError::other("odd reason"));
+        assert!(!strange.notice().to_string().contains("odd reason"));
+        assert!(strange.to_string().contains("odd reason"));
+        assert!(strange.notice().log);
+
+        #[cfg(windows)]
+        assert!(
+            error(IoError::from_raw_os_error(32))
+                .to_string()
+                .contains("Another program")
+        );
     }
 }

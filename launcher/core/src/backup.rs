@@ -1,8 +1,9 @@
 //! One ZIP file holds everything a journal needs on another computer, on any supported system.
+//! With a password, the whole file is encrypted, including the list of its contents.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,9 @@ use zip::{ZipArchive, ZipWriter};
 use crate::config::{self, Config, Secrets, hex};
 use crate::mysql::Place;
 use crate::paths::Paths;
-use crate::{Context, Error, Report, Result, Step, disk, download, external, fail, known, mysql, server, step};
+use crate::{
+    Context, Error, Notice, Report, Result, Step, disk, download, external, known, locked, mysql, server, step,
+};
 
 const FORMAT: u32 = 1;
 const CONTENTS: &str = "backup.json";
@@ -39,10 +42,12 @@ struct Entry {
 }
 
 /// Where a backup goes when the user doesn't choose: a name that sorts by time.
-pub fn default_file(paths: &Paths, prefix: &str) -> PathBuf {
+pub fn default_file(paths: &Paths, prefix: &str, locked: bool) -> PathBuf {
     let time = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
 
-    paths.backups().join(format!("{prefix}-{time}.zip"))
+    let ending = if locked { locked::ENDING } else { "" };
+
+    paths.backups().join(format!("{prefix}-{time}.zip{ending}"))
 }
 
 /// Write a backup of the running database and check it. `target` only appears once it is complete.
@@ -51,8 +56,10 @@ pub(crate) fn create(
     config: &Config,
     secrets: &Secrets,
     target: &Path,
+    password: Option<&str>,
     report: &mut Report,
 ) -> Result<()> {
+    password.map_or(Ok(()), locked::check_password)?;
     if target.exists() {
         return known(
             "{} already exists. Choose another name.",
@@ -62,7 +69,7 @@ pub(crate) fn create(
 
     let folder = target.parent().filter(|folder| !folder.as_os_str().is_empty());
     let folder = folder.unwrap_or(Path::new("."));
-    fs::create_dir_all(folder).context(format!("{} cannot be created", folder.display()))?;
+    fs::create_dir_all(folder).at("{} cannot be created.", folder)?;
     let database = match config.external() {
         Some(_) => external::size(paths, &Place::current(paths, config, secrets))?,
         None => disk::size(&paths.database().join(mysql::DATABASE))?,
@@ -72,9 +79,9 @@ pub(crate) fn create(
     let mut name = target.as_os_str().to_owned();
     name.push(".part");
     let unfinished = PathBuf::from(name);
-    let result = write(paths, config, secrets, &unfinished, report).and_then(|()| {
-        check(&unfinished, report)?;
-        fs::rename(&unfinished, target).context(format!("{} cannot be written", target.display()))
+    let result = write(paths, config, secrets, &unfinished, password, report).and_then(|()| {
+        check(&unfinished, password, report)?;
+        fs::rename(&unfinished, target).at("{} cannot be written.", target)
     });
     if result.is_err() {
         let _ = fs::remove_file(unfinished);
@@ -83,12 +90,35 @@ pub(crate) fn create(
     result
 }
 
-fn write(paths: &Paths, config: &Config, secrets: &Secrets, target: &Path, report: &mut Report) -> Result<()> {
-    let mut writer = Writer {
-        zip: ZipWriter::new(config::create_private(target)?),
-        entries: Vec::new(),
+fn write(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    target: &Path,
+    password: Option<&str>,
+    report: &mut Report,
+) -> Result<()> {
+    let file = config::create_private(target)?;
+    let file = match password {
+        // Nothing reaches the disk unencrypted, not even for a moment...
+        Some(password) => {
+            let zip = ZipWriter::new_stream(locked::writer(file, password)?);
+            let output = fill(paths, config, secrets, Writer::new(zip), report)?;
+            locked::finish(output.into_inner()).context("The backup cannot be written.")?
+        }
+        None => fill(paths, config, secrets, Writer::new(ZipWriter::new(file)), report)?,
     };
 
+    file.sync_all().context("The backup cannot be written.")
+}
+
+fn fill<W: Write + Seek>(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    mut writer: Writer<W>,
+    report: &mut Report,
+) -> Result<W> {
     // The database goes first: a file that it mentions is already stored by then...
     step(report, Step::SavingDatabase)?;
     mysql::dump(paths, &Place::current(paths, config, secrets), |output| {
@@ -96,7 +126,7 @@ fn write(paths: &Paths, config: &Config, secrets: &Secrets, target: &Path, repor
     })?;
 
     let settings = paths.config().join(SETTINGS);
-    let settings = fs::read(&settings).context(format!("{} cannot be read", settings.display()))?;
+    let settings = fs::read(&settings).at("{} cannot be read.", &settings)?;
     writer.add(SETTINGS, &mut settings.as_slice(), &mut |_| Ok(()))?;
     writer.add(APP_KEY, &mut secrets.app_key.as_bytes(), &mut |_| Ok(()))?;
 
@@ -106,7 +136,7 @@ fn write(paths: &Paths, config: &Config, secrets: &Secrets, target: &Path, repor
         let mut files = Vec::new();
         list(&paths.files().join(folder), &format!("files/{folder}"), &mut files)?;
         for (name, file) in files {
-            let mut input = File::open(&file).context(format!("{} cannot be read", file.display()))?;
+            let mut input = File::open(&file).at("{} cannot be read.", &file)?;
             writer.add(&name, &mut input, &mut |count| {
                 done += count;
                 step(report, Step::SavingFiles { done, total })
@@ -123,35 +153,46 @@ fn list(folder: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> Resu
         return Ok(());
     }
 
-    for entry in fs::read_dir(folder).context(format!("{} cannot be read", folder.display()))? {
-        let entry = entry.context(format!("{} cannot be read", folder.display()))?;
+    for entry in fs::read_dir(folder).at("{} cannot be read.", folder)? {
+        let entry = entry.at("{} cannot be read.", folder)?;
         let path = entry.path();
         let Ok(name) = entry.file_name().into_string() else {
-            return fail(format!("The name of {} cannot be saved in a backup.", path.display()));
+            return known(
+                "The name of {} has letters that a backup cannot hold. Rename it, then try again.",
+                [path.display().to_string()],
+            );
         };
         let name = format!("{prefix}/{name}");
-        let kind = entry
-            .file_type()
-            .context(format!("{} cannot be read", path.display()))?;
+        let kind = entry.file_type().at("{} cannot be read.", &path)?;
 
         if kind.is_dir() {
             list(&path, &name, files)?;
         } else if kind.is_file() {
             files.push((name, path));
         } else {
-            return fail(format!("{} is a link, which a backup cannot hold.", path.display()));
+            return known(
+                "{} is a link, which a backup cannot hold. Replace it with the real file or folder, then try again.",
+                [path.display().to_string()],
+            );
         }
     }
 
     Ok(())
 }
 
-struct Writer {
-    zip: ZipWriter<File>,
+struct Writer<W: Write + Seek> {
+    zip: ZipWriter<W>,
     entries: Vec<Entry>,
 }
 
-impl Writer {
+impl<W: Write + Seek> Writer<W> {
+    fn new(zip: ZipWriter<W>) -> Self {
+        Self {
+            zip,
+            entries: Vec::new(),
+        }
+    }
+
     fn add(&mut self, name: &str, input: &mut dyn Read, progress: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
         // Sizes aren't known in advance, so leave room for more than 4 GB...
         let options = SimpleFileOptions::default().large_file(true);
@@ -166,21 +207,22 @@ impl Writer {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<()> {
+    fn finish(mut self) -> Result<W> {
         let contents = Contents {
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").into(),
             created: chrono::Local::now().to_rfc3339(),
             entries: self.entries,
         };
-        let text = serde_json::to_vec_pretty(&contents).map_err(|error| Error::Message(error.to_string()))?;
+        let text = serde_json::to_vec_pretty(&contents)
+            .map_err(std::io::Error::from)
+            .context("The backup cannot be written.")?;
         self.zip
             .start_file(CONTENTS, SimpleFileOptions::default())
             .map_err(unwritable)?;
-        self.zip.write_all(&text).context("The backup cannot be written")?;
+        self.zip.write_all(&text).context("The backup cannot be written.")?;
 
-        let file = self.zip.finish().map_err(unwritable)?;
-        file.sync_all().context("The backup cannot be written")
+        self.zip.finish().map_err(unwritable)
     }
 }
 
@@ -195,22 +237,22 @@ fn copy(
     let mut size = 0;
 
     loop {
-        let count = input.read(&mut buffer).context("The data cannot be read")?;
+        let count = input.read(&mut buffer).context("The data cannot be read.")?;
         if count == 0 {
             return Ok((size, hex(&hash.finalize())));
         }
         hash.update(&buffer[..count]);
         output
             .write_all(&buffer[..count])
-            .context("The data cannot be written")?;
+            .context("The data cannot be written.")?;
         size += count as u64;
         progress(count as u64)?;
     }
 }
 
 /// Read a whole backup and compare it with its own list. Returns the size of its contents.
-pub fn check(file: &Path, report: &mut Report) -> Result<u64> {
-    let mut archive = open(file)?;
+pub fn check(file: &Path, password: Option<&str>, report: &mut Report) -> Result<u64> {
+    let mut archive = open(file, password)?;
     let contents = contents(&mut archive)?;
     let total = contents.entries.iter().map(|entry| entry.size).sum();
     let mut done = 0;
@@ -243,13 +285,32 @@ pub fn check(file: &Path, report: &mut Report) -> Result<u64> {
     Ok(total)
 }
 
-fn open(file: &Path) -> Result<ZipArchive<File>> {
-    let file = File::open(file).context(format!("{} cannot be read", file.display()))?;
-
-    ZipArchive::new(file).or_else(|_| damaged())
+/// Find out quickly whether this is the password of a protected backup.
+pub fn unlock(file: &Path, password: &str) -> Result<()> {
+    open(file, Some(password)).map(drop)
 }
 
-fn contents(archive: &mut ZipArchive<File>) -> Result<Contents> {
+trait Input: Read + Seek {}
+
+impl<T: Read + Seek> Input for T {}
+
+type Archive = ZipArchive<Box<dyn Input>>;
+
+fn open(path: &Path, password: Option<&str>) -> Result<Archive> {
+    let file = File::open(path).at("{} cannot be read.", path)?;
+    let input: Box<dyn Input> = match (locked::is_locked(path)?, password) {
+        (false, _) => Box::new(file),
+        (true, None) => return known("This backup is protected. Fill in its password.", []),
+        (true, Some(password)) => match locked::reader(file, password)? {
+            Some(reader) => Box::new(reader),
+            None => return damaged(),
+        },
+    };
+
+    ZipArchive::new(input).or_else(|_| damaged())
+}
+
+fn contents(archive: &mut Archive) -> Result<Contents> {
     let Ok(entry) = archive.by_name(CONTENTS) else {
         return damaged();
     };
@@ -277,7 +338,10 @@ fn damaged<T>() -> Result<T> {
 }
 
 fn unwritable(error: zip::result::ZipError) -> Error {
-    Error::Message(format!("The backup cannot be written: {error}"))
+    Error::Io {
+        notice: Notice::new("The backup cannot be written.", []),
+        source: error.into(),
+    }
 }
 
 /// Where an entry goes below the files folder, or `None` for the three that are not journal files.
@@ -296,8 +360,15 @@ fn destination(name: &str) -> Result<Option<PathBuf>> {
 }
 
 /// Copy the database of a checked backup to another place.
-pub(crate) fn import(paths: &Paths, file: &Path, place: &Place, now: Step, report: &mut Report) -> Result<()> {
-    let mut archive = open(file)?;
+pub(crate) fn import(
+    paths: &Paths,
+    file: &Path,
+    password: Option<&str>,
+    place: &Place,
+    now: Step,
+    report: &mut Report,
+) -> Result<()> {
+    let mut archive = open(file, password)?;
     let mut dump = archive.by_name(DATABASE).or_else(|_| damaged())?;
 
     mysql::import(paths, place, |input| {
@@ -313,10 +384,11 @@ pub(crate) fn restore(
     config: &Config,
     secrets: &Secrets,
     file: &Path,
+    password: Option<&str>,
     before: Option<&Path>,
     report: &mut Report,
 ) -> Result<()> {
-    let result = prepare(paths, config, secrets, file, before, report);
+    let result = prepare(paths, config, secrets, file, password, before, report);
     if result.is_err() {
         let _ = mysql::remove_folder(&new(paths));
     }
@@ -330,11 +402,12 @@ fn prepare(
     config: &Config,
     secrets: &Secrets,
     file: &Path,
+    password: Option<&str>,
     before: Option<&Path>,
     report: &mut Report,
 ) -> Result<()> {
     let new = new(paths);
-    let mut archive = open(file)?;
+    let mut archive = open(file, password)?;
     let contents = contents(&mut archive)?;
     let total = contents
         .entries
@@ -346,7 +419,7 @@ fn prepare(
 
     for folder in FILE_FOLDERS {
         let folder = new.join("files").join(folder);
-        fs::create_dir_all(&folder).context(format!("{} cannot be created", folder.display()))?;
+        fs::create_dir_all(&folder).at("{} cannot be created.", &folder)?;
     }
     for entry in &contents.entries {
         let Some(path) = destination(&entry.path)? else {
@@ -354,7 +427,7 @@ fn prepare(
         };
         let target = new.join("files").join(path);
         download::create_parent(&target)?;
-        let mut output = File::create(&target).context(format!("{} cannot be created", target.display()))?;
+        let mut output = File::create(&target).at("{} cannot be created.", &target)?;
         let mut input = archive.by_name(&entry.path).or_else(|_| damaged())?;
         let (_, sha256) = copy(&mut input, &mut output, &mut |count| {
             done += count;
@@ -363,7 +436,7 @@ fn prepare(
         if sha256 != entry.sha256 {
             return damaged();
         }
-        output.sync_all().context("The data cannot be written")?;
+        output.sync_all().context("The data cannot be written.")?;
     }
 
     // The passwords stay those of this installation, so a backup doesn't contain any...
@@ -384,9 +457,9 @@ fn prepare(
     step(report, Step::RestoringDatabase)?;
     if config.external().is_some() {
         let Some(before) = before else {
-            return fail("The current data has no backup.");
+            return known("The current data has no backup, so it cannot be replaced.", []);
         };
-        return replace_database(paths, config, &secrets, file, before, report);
+        return replace_database(paths, config, &secrets, file, password, before, report);
     }
 
     let database = new.join("mysql");
@@ -395,6 +468,7 @@ fn prepare(
     let result = import(
         paths,
         file,
+        password,
         &Place::bundled(config, &secrets),
         Step::RestoringDatabase,
         report,
@@ -414,6 +488,7 @@ fn replace_database(
     config: &Config,
     secrets: &Secrets,
     file: &Path,
+    password: Option<&str>,
     before: &Path,
     report: &mut Report,
 ) -> Result<()> {
@@ -422,7 +497,7 @@ fn replace_database(
     config::write_new(&replacing(paths), &name)?;
 
     let result = external::clear(paths, &place)
-        .and_then(|()| import(paths, file, &place, Step::RestoringDatabase, report))
+        .and_then(|()| import(paths, file, password, &place, Step::RestoringDatabase, report))
         .and_then(|()| server::migrate(paths, config, secrets));
     if result.is_err() {
         // When this fails too, the next start tries again...
@@ -437,7 +512,7 @@ fn replace_database(
 
 /// Put back the database from before a restore that failed or was interrupted.
 fn put_back(paths: &Paths, place: &Place) -> Result<()> {
-    let name = fs::read_to_string(replacing(paths)).context("The interrupted restore cannot be undone")?;
+    let name = fs::read_to_string(replacing(paths)).context("The interrupted restore cannot be undone.")?;
     let before = paths.backups().join(name);
     if !before.exists() {
         return known(
@@ -446,9 +521,9 @@ fn put_back(paths: &Paths, place: &Place) -> Result<()> {
         );
     }
     external::clear(paths, place)?;
-    import(paths, &before, place, Step::RestoringDatabase, &mut |_| true)?;
+    import(paths, &before, None, place, Step::RestoringDatabase, &mut |_| true)?;
 
-    fs::remove_file(replacing(paths)).context("The interrupted restore cannot be undone")
+    fs::remove_file(replacing(paths)).context("The interrupted restore cannot be undone.")
 }
 
 /// Use other settings and passwords from now on. Both change together, even after an interruption.
@@ -461,9 +536,9 @@ pub(crate) fn switch(paths: &Paths, config: &Config, secrets: &Secrets) -> Resul
 
 fn write_settings(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> {
     let new = new(paths);
-    fs::create_dir_all(&new).context(format!("{} cannot be created", new.display()))?;
+    fs::create_dir_all(&new).at("{} cannot be created.", &new)?;
     let current = paths.config().join(SETTINGS);
-    let text = fs::read_to_string(&current).context(format!("{} cannot be read", current.display()))?;
+    let text = fs::read_to_string(&current).at("{} cannot be read.", &current)?;
     config::write_new(&new.join("secrets.toml"), &secrets.to_text()?)?;
 
     config::write_new(&new.join(SETTINGS), &config.for_this_computer(&text)?)
@@ -481,13 +556,14 @@ pub(crate) fn move_home(
 ) -> Result<()> {
     let new = new(paths);
     let result = (|| {
-        fs::create_dir_all(&new).context(format!("{} cannot be created", new.display()))?;
+        fs::create_dir_all(&new).at("{} cannot be created.", &new)?;
         step(report, Step::CopyingDatabase)?;
         let database = new.join("mysql");
         mysql::initialize_in(paths, config, secrets, &database)?;
         let running = mysql::start_in(paths, config, secrets, &database)?;
         let place = Place::bundled(config, secrets);
-        let result = import(paths, file, &place, Step::CopyingDatabase, report).and_then(|()| check(&place, report));
+        let result =
+            import(paths, file, None, &place, Step::CopyingDatabase, report).and_then(|()| check(&place, report));
         mysql::stop(running, paths, config, secrets);
         result?;
 
@@ -496,7 +572,7 @@ pub(crate) fn move_home(
         if paths.database().exists() {
             let time = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
             let aside = paths.data().join(format!("mysql.old-{time}"));
-            rename(&paths.database(), &aside).context(format!("{} cannot be moved", paths.database().display()))?;
+            rename(&paths.database(), &aside).at("{} cannot be moved.", paths.database())?;
         }
         config::write_new(&new.join("ready"), "")
     })();
@@ -530,7 +606,7 @@ pub(crate) fn recover(paths: &Paths) -> Result<()> {
 
 /// Remove backups that were never completed. No other backup may be running.
 pub(crate) fn remove_unfinished(paths: &Paths) {
-    remove_files(&paths.backups(), &[".zip.part"]);
+    remove_files(&paths.backups(), &[".zip.part", ".zip.age.part"]);
 }
 
 fn remove_files(folder: &Path, endings: &[&str]) {
@@ -546,7 +622,6 @@ fn remove_files(folder: &Path, endings: &[&str]) {
 fn swap(paths: &Paths) -> Result<()> {
     let (new, old) = (new(paths), old(paths));
     let data = paths.data();
-    let unmovable = |path: &Path| format!("{} cannot be moved", path.display());
 
     for name in [
         Path::new("mysql").to_path_buf(),
@@ -559,20 +634,20 @@ fn swap(paths: &Paths) -> Result<()> {
         }
         if to.exists() && !aside.exists() {
             download::create_parent(&aside)?;
-            rename(&to, &aside).context(unmovable(&to))?;
+            rename(&to, &aside).at("{} cannot be moved.", &to)?;
         }
         if to.exists() {
             // Only an empty folder that another program created since the interruption can be here...
-            fs::remove_dir(&to).context(unmovable(&to))?;
+            fs::remove_dir(&to).at("{} cannot be moved.", &to)?;
         }
         download::create_parent(&to)?;
-        rename(&from, &to).context(unmovable(&from))?;
+        rename(&from, &to).at("{} cannot be moved.", &from)?;
     }
 
     for name in ["secrets.toml", SETTINGS] {
         let from = new.join(name);
         if from.exists() {
-            rename(&from, &paths.config().join(name)).context(unmovable(&from))?;
+            rename(&from, &paths.config().join(name)).at("{} cannot be moved.", &from)?;
         }
     }
 
@@ -582,7 +657,7 @@ fn swap(paths: &Paths) -> Result<()> {
     }
 
     // Without this mark, the next start only cleans up what is left...
-    fs::remove_file(new.join("ready")).context("The restore cannot be completed")?;
+    fs::remove_file(new.join("ready")).context("The restore cannot be completed.")?;
     let _ = mysql::remove_folder(&new);
     let _ = mysql::remove_folder(&old);
 
@@ -627,10 +702,11 @@ mod tests {
     use super::*;
 
     fn write_backup(file: &Path, version: &str, names: &[&str], spoil: bool) {
-        let mut writer = Writer {
-            zip: ZipWriter::new(File::create(file).unwrap()),
-            entries: Vec::new(),
-        };
+        write_to(ZipWriter::new(File::create(file).unwrap()), version, names, spoil);
+    }
+
+    fn write_to<W: Write + Seek>(zip: ZipWriter<W>, version: &str, names: &[&str], spoil: bool) -> W {
+        let mut writer = Writer::new(zip);
         for name in names {
             writer.add(name, &mut "x".as_bytes(), &mut |_| Ok(())).unwrap();
         }
@@ -645,7 +721,7 @@ mod tests {
         };
         writer.zip.start_file(CONTENTS, SimpleFileOptions::default()).unwrap();
         writer.zip.write_all(&serde_json::to_vec(&contents).unwrap()).unwrap();
-        writer.zip.finish().unwrap();
+        writer.zip.finish().unwrap()
     }
 
     #[test]
@@ -655,7 +731,7 @@ mod tests {
         let good = [DATABASE, SETTINGS, APP_KEY, "files/private/a/b.pdf"];
         let try_with = |version: &str, names: &[&str], spoil: bool| {
             write_backup(&file, version, names, spoil);
-            check(&file, &mut |_| true).map_err(|error| error.to_string())
+            check(&file, None, &mut |_| true).map_err(|error| error.to_string())
         };
 
         assert_eq!(try_with("0.0.1", &good, false), Ok(4));
@@ -675,7 +751,42 @@ mod tests {
         }
 
         fs::write(&file, "not a zip").unwrap();
-        assert!(check(&file, &mut |_| true).is_err());
+        assert!(check(&file, None, &mut |_| true).is_err());
+    }
+
+    #[test]
+    fn a_protected_backup_needs_its_password() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.zip");
+        let names = [DATABASE, SETTINGS, APP_KEY, "files/private/very-secret.pdf"];
+        let password = "pässword 日本";
+        let output = locked::writer(File::create(&file).unwrap(), password).unwrap();
+        let output = write_to(ZipWriter::new_stream(output), "0.0.1", &names, false);
+        locked::finish(output.into_inner()).unwrap();
+        let try_with = |password| check(&file, password, &mut |_| true).map_err(|error| error.to_string());
+
+        assert!(locked::is_locked(&file).unwrap());
+        assert_eq!(try_with(Some(password)), Ok(4));
+        assert!(try_with(None).unwrap_err().contains("protected"));
+        assert!(try_with(Some("another one")).unwrap_err().contains("not the password"));
+
+        // Not even the names of the files can be seen...
+        let bytes = fs::read(&file).unwrap();
+        assert!(!bytes.windows(6).any(|part| part == b"secret"));
+
+        let mut changed = bytes.clone();
+        let middle = bytes.len() - 100;
+        changed[middle] ^= 1;
+        for damaged in [&changed[..], &bytes[..bytes.len() - 1], &bytes[..60]] {
+            fs::write(&file, damaged).unwrap();
+            assert!(try_with(Some(password)).unwrap_err().contains("damaged"));
+        }
+    }
+
+    #[test]
+    fn a_short_password_is_refused() {
+        assert!(locked::check_password("sevense").is_err());
+        assert!(locked::check_password("日本日本日本日本").is_ok());
     }
 
     #[test]

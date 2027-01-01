@@ -39,6 +39,8 @@ The panel shows whether the database, the application, and the background worker
 | Backup | Time and size of the last backup | Open folder |
 | Updates | Current version, latest version, and the last update's result | Check, Update, Go back to the previous version |
 
+When something fails, the panel says what happened and what you can do, in the language of the system. **Open logs** appears under the message when the logs explain more. See [Troubleshooting](troubleshooting.md).
+
 Status comes from a real check: the panel connects to MySQL and opens the application's `/up` address. A process that exists doesn't necessarily work.
 
 ## Linux desktop panel
@@ -63,10 +65,12 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | `journaldock --database test`, `use-server`, `use-bundled` | Test a server, [move the data](database.md) there, or move it back. The password is asked for |
 | `journaldock --check-config` | Check the configuration files |
 | `journaldock --storage` | Show, test, change, and move the file location |
-| `journaldock --backup [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--restore` asks first; `--yes` skips the question |
+| `journaldock --backup [--password] [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--password` asks for a password that protects the file, and `--restore` asks for it again. `--restore` also asks whether to replace the data; `--yes` skips that question |
 | `journaldock --reset-password EMAIL` | Show a link that lets this user choose a new password, once, within 30 minutes |
 | `journaldock --quit` | Stop everything and close the panel |
 | `journaldock --rollback` | Go back to the version before the update |
+
+Passwords are typed without being shown. A script can send one through the standard input, but not as an argument, because other programs could see it there.
 
 In a terminal, `--start` offers to install the database when it is missing. Until the [setup](getting-started.md) is done, `--start` also shows the link that opens it, even when JournalDock is already running.
 

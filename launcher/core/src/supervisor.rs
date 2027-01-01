@@ -1,4 +1,5 @@
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +12,7 @@ use crate::paths::Paths;
 use crate::process::{Process, background};
 use crate::worker::Worker;
 use crate::{
-    Context, Error, Notice, Report, Result, Step, backup, control, disk, external, fail, known, mysql, port, server,
+    Context, Error, Notice, Report, Result, Step, backup, control, disk, external, known, logged, mysql, port, server,
     step,
 };
 
@@ -119,7 +120,10 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     let _lock = lock(paths)?;
     backup::recover(paths)?;
     if !is_installed(paths) {
-        return fail("The database is not installed yet.");
+        return known(
+            "The database is not installed yet. Start JournalDock from the panel, or use --install.",
+            [],
+        );
     }
 
     forget_failure(paths);
@@ -135,7 +139,8 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     let stopping = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stopping);
     ctrlc::set_handler(move || signal.store(true, Ordering::SeqCst))
-        .map_err(|error| Error::Message(format!("The stop signal cannot be handled: {error}")))?;
+        .map_err(std::io::Error::other)
+        .context("JournalDock cannot listen for the signal to stop.")?;
     let asked = Arc::clone(&stopping);
     let workers = Arc::new(AtomicBool::new(false));
     let working = Arc::clone(&workers);
@@ -235,10 +240,16 @@ fn run_application(
 
             for program in database.iter_mut().chain(&mut application) {
                 if program.exited().is_some() {
-                    return known(
-                        "{} stopped unexpectedly. See the folder {}.",
-                        [program.name.to_string(), paths.logs().display().to_string()],
-                    );
+                    return match program.name {
+                        "MySQL" => logged(
+                            "The database stopped unexpectedly. Start it again, or look in the folder {} for the reason.",
+                            &paths.logs(),
+                        ),
+                        _ => logged(
+                            "The application stopped unexpectedly. Start it again, or look in the folder {} for the reason.",
+                            &paths.logs(),
+                        ),
+                    };
                 }
             }
             sleep(Duration::from_millis(250));
@@ -264,29 +275,37 @@ pub fn start_in_background(paths: &Paths) -> Result<Config> {
 
     if !status(paths)?.supervisor {
         forget_failure(paths);
-        let log = paths.logs().join("journaldock.log");
-        let output = File::create(&log).context(format!("{} cannot be written", log.display()))?;
-        let errors = output.try_clone().context("The log file cannot be opened")?;
+        let log = log_file(paths);
+        File::create(&log).at("{} cannot be written.", &log)?;
+        // The panel adds its own errors, so both only write at the end...
+        let output = OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .at("{} cannot be written.", &log)?;
+        let errors = output.try_clone().at("{} cannot be written.", &log)?;
         child = Some(
             background(&paths.command)
                 .arg("--run")
                 .stdout(output)
                 .stderr(errors)
                 .spawn()
-                .context("JournalDock cannot be started")?,
+                .at("{} cannot be started.", &paths.command)?,
         );
     }
 
     loop {
         let ended = match &mut child {
-            Some(child) => child.try_wait().context("JournalDock cannot be started")?.is_some(),
+            Some(child) => child.try_wait().at("{} cannot be started.", &paths.command)?.is_some(),
             None => !status(paths)?.supervisor,
         };
         if ended {
-            return Err(last_failure(paths).map_or_else(
-                || Error::Message("JournalDock stopped while starting.".into()),
-                Error::Known,
-            ));
+            return match last_failure(paths) {
+                Some(notice) => Err(Error::Known(notice)),
+                None => logged(
+                    "JournalDock stopped while starting. Start it once more, or look in {} for the reason.",
+                    &log_file(paths),
+                ),
+            };
         }
         if status(paths)?.application {
             wait_for_workers(paths);
@@ -317,48 +336,52 @@ pub(crate) fn only_one(paths: &Paths) -> Result<File> {
 }
 
 /// Save everything in one file, and return where it is. The site keeps running meanwhile.
-pub fn back_up(paths: &Paths, target: Option<&Path>, report: &mut Report) -> Result<PathBuf> {
+/// Nobody can open a file with a `password` once that is forgotten.
+pub fn back_up(paths: &Paths, target: Option<&Path>, password: Option<&str>, report: &mut Report) -> Result<PathBuf> {
     create_folders(paths)?;
     let _only = only_one(paths)?;
 
-    let target = target.map_or_else(|| backup::default_file(paths, "journaldock"), Path::to_path_buf);
+    let target = target.map_or_else(
+        || backup::default_file(paths, "journaldock", password.is_some()),
+        Path::to_path_buf,
+    );
     if status(paths)?.supervisor {
         let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
-        backup::create(paths, &config, &secrets, &target, report)?;
+        backup::create(paths, &config, &secrets, &target, password, report)?;
     } else {
         let _lock = lock(paths)?;
         backup::recover(paths)?;
         if let Ok(config) = Config::load(paths) {
             ensure_not_moved(paths, &config)?;
         }
-        back_up_stopped(paths, &target, report)?;
+        back_up_stopped(paths, &target, password, report)?;
     }
 
     Ok(target)
 }
 
-fn back_up_stopped(paths: &Paths, target: &Path, report: &mut Report) -> Result<()> {
+fn back_up_stopped(paths: &Paths, target: &Path, password: Option<&str>, report: &mut Report) -> Result<()> {
     if !is_installed(paths) {
         return known("There is no data to back up yet.", []);
     }
 
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
     with_database(paths, &config, &secrets, || {
-        backup::create(paths, &config, &secrets, target, report)
+        backup::create(paths, &config, &secrets, target, password, report)
     })
 }
 
 /// Replace all data with a backup. Returns where the data from before is, if there was any.
-pub fn restore(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option<PathBuf>> {
+pub fn restore(paths: &Paths, file: &Path, password: Option<&str>, report: &mut Report) -> Result<Option<PathBuf>> {
     create_folders(paths)?;
     let _only = only_one(paths)?;
     // Find out about a bad file while the site still runs...
-    let size = backup::check(file, report)?;
+    let size = backup::check(file, password, report)?;
     // A new database needs about as much again as its SQL, and the files are copied once...
     disk::ensure_room(&paths.data(), size * 2)?;
 
     let running = stop(paths)?;
-    let result = restore_stopped(paths, file, report);
+    let result = restore_stopped(paths, file, password, report);
     if running {
         let started = start_in_background(paths);
         return result.and_then(|before| started.map(|_| before));
@@ -367,7 +390,7 @@ pub fn restore(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option
     result
 }
 
-fn restore_stopped(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option<PathBuf>> {
+fn restore_stopped(paths: &Paths, file: &Path, password: Option<&str>, report: &mut Report) -> Result<Option<PathBuf>> {
     let _lock = lock(paths)?;
     backup::recover(paths)?;
     mysql::install(paths, None, report)?;
@@ -376,8 +399,9 @@ fn restore_stopped(paths: &Paths, file: &Path, report: &mut Report) -> Result<Op
 
     let before = match is_installed(paths) {
         true => {
-            let target = backup::default_file(paths, "before-restore");
-            back_up_stopped(paths, &target, report)?;
+            let target = backup::default_file(paths, "before-restore", false);
+            // Nobody is there to type a password when an interrupted restore is undone...
+            back_up_stopped(paths, &target, None, report)?;
             Some(target)
         }
         false => None,
@@ -389,7 +413,7 @@ fn restore_stopped(paths: &Paths, file: &Path, report: &mut Report) -> Result<Op
     } else {
         port::ensure_free(config.database.port)?;
     }
-    let result = backup::restore(paths, &config, &secrets, file, before.as_deref(), report);
+    let result = backup::restore(paths, &config, &secrets, file, password, before.as_deref(), report);
     mysql::release(paths);
 
     result.map(|()| before)
@@ -460,7 +484,10 @@ pub fn quit(paths: &Paths) -> Result<()> {
             lock_file(&panel_lock_file(paths)).is_ok_and(|lock| lock.is_some())
         });
         if !closed {
-            return fail("The panel has not closed after three minutes.");
+            return known(
+                "The panel has not closed after three minutes. Close it yourself, then try again.",
+                [],
+            );
         }
     }
 
@@ -499,7 +526,10 @@ pub fn stop(paths: &Paths) -> Result<bool> {
         sleep(Duration::from_millis(100));
     }
 
-    fail("JournalDock has not stopped after three minutes.")
+    known(
+        "JournalDock has not stopped after three minutes. Restart the computer if it stays this way.",
+        [],
+    )
 }
 
 pub fn create_folders(paths: &Paths) -> Result<()> {
@@ -512,7 +542,7 @@ pub fn create_folders(paths: &Paths) -> Result<()> {
         files.join("private"),
         files.join("published"),
     ] {
-        fs::create_dir_all(&folder).context(format!("{} cannot be created", folder.display()))?;
+        fs::create_dir_all(&folder).at("{} cannot be created.", &folder)?;
     }
 
     Ok(())
@@ -520,7 +550,8 @@ pub fn create_folders(paths: &Paths) -> Result<()> {
 
 // The system releases this lock even when the program is killed...
 pub(crate) fn lock(paths: &Paths) -> Result<File> {
-    lock_file(&paths.run().join("lock"))?.map_or_else(|| fail("JournalDock is already running from this folder."), Ok)
+    lock_file(&paths.run().join("lock"))?
+        .map_or_else(|| known("JournalDock is already running from this folder.", []), Ok)
 }
 
 /// Lock a file until the returned handle is dropped, unless another program holds it.
@@ -530,7 +561,7 @@ pub fn lock_file(file: &Path) -> Result<Option<File>> {
         .write(true)
         .truncate(false)
         .open(file)
-        .context("The data folder cannot be written")?;
+        .at("{} cannot be written.", file)?;
 
     Ok(file.try_lock().is_ok().then_some(file))
 }
@@ -545,6 +576,18 @@ pub fn panel_lock_file(paths: &Paths) -> PathBuf {
 
 fn control_file(paths: &Paths) -> PathBuf {
     paths.run().join("control.json")
+}
+
+pub(crate) fn log_file(paths: &Paths) -> PathBuf {
+    paths.logs().join("journaldock.log")
+}
+
+/// Keep technical details where support can find them. Losing them is no reason to fail.
+pub fn log(paths: &Paths, text: &str) {
+    let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_file(paths)) {
+        let _ = writeln!(file, "{time} {text}");
+    }
 }
 
 fn failure_file(paths: &Paths) -> PathBuf {

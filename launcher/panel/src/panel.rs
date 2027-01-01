@@ -9,7 +9,7 @@ use journaldock_launcher::config::{Config, Memory, Server};
 use journaldock_launcher::language::{Language, fill};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::supervisor::{self, Status};
-use journaldock_launcher::{Error, Notice, Result, Step, control, moving, server};
+use journaldock_launcher::{Context, Error, Notice, Result, Step, backup, control, known, locked, moving, server};
 use slint::{ComponentHandle, Weak};
 
 slint::include_modules!();
@@ -104,8 +104,21 @@ fn open_panel(language: Language) -> Result<()> {
     slint::run_event_loop_until_quit().map_err(broken)
 }
 
-fn broken(error: impl std::fmt::Display) -> Error {
-    Error::Message(error.to_string())
+fn broken(error: slint::PlatformError) -> Error {
+    Error::known(
+        "The window cannot be shown. Update the driver of the graphics card, then try again. ({})",
+        [error.to_string()],
+    )
+}
+
+/// The address may hold a secret, so this error never reaches the log.
+fn open_in_browser(address: &str) -> Result<()> {
+    open::that_detached(address).or_else(|_| {
+        known(
+            "No browser can be opened. Copy this address into a browser: {}",
+            [address.to_owned()],
+        )
+    })
 }
 
 fn connect(app: &App, window: &Panel, tray: &Tray) {
@@ -126,25 +139,26 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
         app.show_step("Cancelling...", -1.0, false);
     }));
     window.on_stop(on(App::stop));
-    window.on_back_up(on(App::back_up));
+    let saver = app.clone();
+    window.on_back_up(move |protect, password, repeated| saver.back_up(protect, &password, &repeated));
     window.on_choose_backup(on(App::choose_backup));
-    window.on_restore(on(App::restore));
+    let restorer = app.clone();
+    window.on_restore(move |password| restorer.restore(password.into()));
     window.on_open_site(on(App::open_site));
     window.on_open_logs(on(|app| {
-        app.report(open::that_detached(app.paths.logs()).map_err(broken))
+        let logs = app.paths.logs();
+        app.report(open::that_detached(&logs).at("{} cannot be opened.", &logs));
     }));
     window.on_edit_database(on(App::edit_database));
     window.on_use_bundled(on(App::use_bundled));
     window.on_edit_settings(on(|app| {
-        let window = app.window.unwrap();
+        let window = app.clean_window();
         if let Ok(config) = app.config() {
             window.set_app_port(config.app.port.to_string().into());
             window.set_database_port(config.database.port.to_string().into());
             let memory = Memory::ALL.iter().position(|memory| *memory == config.database.memory);
             window.set_memory(memory.unwrap_or(0) as i32);
         }
-        window.set_message("".into());
-        window.set_success("".into());
         window.set_page(1);
     }));
     let saver = app.clone();
@@ -193,7 +207,7 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
         changer.run("Making the link...", move |app| {
             let link = supervisor::password_link(&app.paths, &email)?;
             let _ = app.window.upgrade_in_event_loop(|window| window.set_page(0));
-            open::that_detached(link).map_err(broken)
+            open_in_browser(&link)
         });
     });
 
@@ -224,8 +238,17 @@ fn typed(form: &ServerForm) -> Result<Server> {
 }
 
 impl App {
-    fn edit_database(&self) {
+    /// The window, without what it said before.
+    fn clean_window(&self) -> Panel {
         let window = self.window.unwrap();
+        window.set_message("".into());
+        window.set_success("".into());
+
+        window
+    }
+
+    fn edit_database(&self) {
+        let window = self.clean_window();
         let config = self.config().ok();
         let server = config.as_ref().and_then(|config| config.database.server.as_ref());
         window.set_server(ServerForm {
@@ -237,8 +260,6 @@ impl App {
             tls: server.is_none_or(|server| server.tls),
         });
         self.describe_place(config.as_ref());
-        window.set_message("".into());
-        window.set_success("".into());
         window.set_page(5);
     }
 
@@ -298,16 +319,25 @@ impl App {
 
             app.show_step("Starting...", -1.0, false);
             let config = supervisor::start_in_background(&app.paths)?;
-            open::that_detached(server::address_to_open(&app.paths, &config)?).map_err(broken)
+            open_in_browser(&server::address_to_open(&app.paths, &config)?)
         });
     }
 
-    fn back_up(&self) {
-        self.run("Saving...", |app| {
-            let file = supervisor::back_up(&app.paths, None, &mut app.progress())?;
-            let text = app.language.translate(
-                "The backup is {}. It holds secret keys and the identities of reviewers, so keep it somewhere safe.",
-            );
+    fn back_up(&self, protect: bool, password: &str, repeated: &str) {
+        if protect && let Err(error) = locked::check_new(password, repeated) {
+            self.report(Err(error));
+            return;
+        }
+
+        self.window.unwrap().set_page(0);
+        let password = protect.then(|| password.to_owned());
+        self.run("Saving...", move |app| {
+            let file = supervisor::back_up(&app.paths, None, password.as_deref(), &mut app.progress())?;
+            let text = app.language.translate(if password.is_some() {
+                "The backup is {}. Nobody can open it without the password, so keep that somewhere safe."
+            } else {
+                "The backup is {}. It holds secret keys and the identities of reviewers, so keep it somewhere safe."
+            });
             app.show_success(fill(&text, &[file.display().to_string()]));
             Ok(())
         });
@@ -315,14 +345,14 @@ impl App {
 
     fn choose_backup(&self) {
         let file = rfd::FileDialog::new()
-            .add_filter("JournalDock", &["zip"])
+            .add_filter("JournalDock", &["zip", "age"])
             .set_directory(self.paths.backups())
             .pick_file();
         if let Some(file) = file {
-            let window = self.window.unwrap();
-            window.set_message("".into());
-            window.set_success("".into());
+            let window = self.clean_window();
             window.set_backup(file.display().to_string().into());
+            // A file that cannot be read is explained once the user continues...
+            window.set_backup_locked(locked::is_locked(&file).unwrap_or(false));
             window.set_page(3);
             if let Ok(mut chosen) = self.backup.lock() {
                 *chosen = Some(file);
@@ -330,13 +360,19 @@ impl App {
         }
     }
 
-    fn restore(&self) {
-        let Some(file) = self.backup.lock().ok().and_then(|mut file| file.take()) else {
+    fn restore(&self, password: String) {
+        let Some(file) = self.backup.lock().ok().and_then(|file| file.clone()) else {
             return;
         };
-        self.window.unwrap().set_page(0);
         self.run("Checking the backup...", move |app| {
-            let before = supervisor::restore(&app.paths, &file, &mut app.progress())?;
+            let password = locked::is_locked(&file)?.then_some(password);
+            if let Some(password) = &password {
+                // The page stays open after a mistake, for another try...
+                backup::unlock(&file, password)?;
+            }
+            let _ = app.window.upgrade_in_event_loop(|window| window.set_page(0));
+
+            let before = supervisor::restore(&app.paths, &file, password.as_deref(), &mut app.progress())?;
             app.show_success(match before {
                 Some(before) => fill(
                     &app.language
@@ -378,7 +414,7 @@ impl App {
         spawn(move || {
             app.report(app.config().and_then(|config| {
                 let address = server::address_to_open(&app.paths, &config)?;
-                open::that_detached(address).map_err(broken)
+                open_in_browser(&address)
             }));
         });
     }
@@ -437,17 +473,22 @@ impl App {
         if let Err(error) = result
             && !matches!(error, Error::Cancelled)
         {
+            if matches!(error, Error::Io { .. }) {
+                supervisor::log(&self.paths, &error.to_string());
+            }
             self.show_message(Some(error.notice()));
         }
     }
 
     fn show_message(&self, notice: Option<Notice>) {
+        let explained = notice.as_ref().is_some_and(|notice| notice.log);
         let text = notice
             .map(|notice| notice.translated(self.language))
             .unwrap_or_default();
-        let _ = self
-            .window
-            .upgrade_in_event_loop(move |window| window.set_message(text.into()));
+        let _ = self.window.upgrade_in_event_loop(move |window| {
+            window.set_message_in_log(explained);
+            window.set_message(text.into());
+        });
     }
 
     fn show_success(&self, text: String) {

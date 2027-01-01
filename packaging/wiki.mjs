@@ -18,6 +18,7 @@ const sections = {
         'getting-started.md': 'Getting started',
         'panel-and-cli.md': 'Panel and CLI',
         'backup-and-updates.md': 'Backup and updates',
+        'troubleshooting.md': 'Troubleshooting',
         'faq.md': 'FAQ',
     },
     'Setting it up': {

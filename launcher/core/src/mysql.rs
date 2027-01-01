@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::config::{Config, Memory, Secrets, Server, write_new};
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Error, Report, Result, Step, download, fail, step};
+use crate::{Context, Error, Report, Result, Step, download, known, logged, step};
 
 pub const DATABASE: &str = "journaldock";
 /// Says which installation uses a database on another server.
@@ -159,7 +159,7 @@ pub fn package() -> Result<Package> {
             "ff0efe8e5eb17d9f1b59efcac34bb6037c98244e32d61624d1b4eb20f9ea676c",
         )
     } else {
-        return fail("MySQL 9.7 is not available for this computer.");
+        return known("MySQL 9.7 is not available for this computer.", []);
     };
 
     Ok(Package { file, sha256 })
@@ -177,7 +177,7 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, report: &mut Report) 
 
     let package = package()?;
     let downloads = paths.data().join("downloads");
-    fs::create_dir_all(&downloads).context("The download folder cannot be created")?;
+    fs::create_dir_all(&downloads).at("{} cannot be created.", &downloads)?;
 
     let archive = match package_file {
         Some(file) => {
@@ -210,7 +210,7 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, report: &mut Report) 
     if prepared {
         move_contents(&unfinished, &target)?;
     } else {
-        fs::rename(&unfinished, &target).context("The mysql folder cannot be created")?;
+        fs::rename(&unfinished, &target).at("{} cannot be created.", &target)?;
     }
 
     if package_file.is_none() {
@@ -222,10 +222,10 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, report: &mut Report) 
 
 /// Move everything one folder up. `bin` goes last, because MySQL counts as installed once it is there.
 fn move_contents(from: &Path, to: &Path) -> Result<()> {
-    let context = "The mysql folder cannot be filled";
+    let context = "{} cannot be written.";
     let mut names = Vec::new();
-    for entry in fs::read_dir(from).context(context)? {
-        names.push(entry.context(context)?.file_name());
+    for entry in fs::read_dir(from).at(context, to)? {
+        names.push(entry.at(context, to)?.file_name());
     }
     names.sort_by_key(|name| name == "bin");
 
@@ -235,22 +235,22 @@ fn move_contents(from: &Path, to: &Path) -> Result<()> {
         if target.is_dir() {
             remove_folder(&target)?;
         }
-        fs::rename(from.join(&name), target).context(context)?;
+        fs::rename(from.join(&name), target).at(context, to)?;
     }
 
-    fs::remove_dir(from).context(context)
+    fs::remove_dir(from).at(context, to)
 }
 
-/// MySQL needs system libraries that a clean Windows or Ubuntu Server may not have, so the package carries them.
+/// MySQL needs system libraries that a clean Windows or Linux may not have, so the package carries them.
 #[cfg(any(windows, target_os = "linux"))]
 fn copy_runtime(paths: &Paths, mysql: &Path) -> Result<()> {
     let runtime = paths.app.join("runtime");
 
     let target = mysql.join(if cfg!(windows) { "bin" } else { "lib/private" });
 
-    for file in fs::read_dir(&runtime).context(format!("{} cannot be read", runtime.display()))? {
-        let file = file.context("MySQL's support libraries cannot be read")?;
-        fs::copy(file.path(), target.join(file.file_name())).context("MySQL's support libraries cannot be copied")?;
+    for file in fs::read_dir(&runtime).at("{} cannot be read.", &runtime)? {
+        let file = file.at("{} cannot be read.", &runtime)?;
+        fs::copy(file.path(), target.join(file.file_name())).at("{} cannot be written.", &target)?;
     }
 
     Ok(())
@@ -282,7 +282,7 @@ pub fn initialize(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<(
     remove_folder(&unfinished)?;
     initialize_in(paths, config, secrets, &unfinished)?;
 
-    fs::rename(unfinished, paths.database()).context("MySQL's data folder cannot be created")
+    fs::rename(unfinished, paths.database()).at("{} cannot be created.", paths.database())
 }
 
 pub(crate) fn initialize_in(paths: &Paths, config: &Config, secrets: &Secrets, data: &Path) -> Result<()> {
@@ -295,7 +295,10 @@ pub(crate) fn initialize_in(paths: &Paths, config: &Config, secrets: &Secrets, d
     setup.wait(START_LIMIT);
     if !setup.exited().is_some_and(|status| status.success()) {
         setup.kill();
-        return fail(format!("The database cannot be prepared. See {}.", log.display()));
+        return logged(
+            "The database cannot be prepared. Try again, or look in {} for the reason.",
+            &log,
+        );
     }
 
     // MySQL runs this file before it accepts connections, so root is never reachable without a password...
@@ -380,10 +383,10 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
 
     while Instant::now() < end {
         if server.exited().is_some() {
-            return fail(format!(
-                "MySQL stopped while starting. See the folder {}.",
-                paths.logs().display()
-            ));
+            return logged(
+                "The database stopped while starting. Start it once more, or look in the folder {} for the reason.",
+                &paths.logs(),
+            );
         }
 
         if answers(config.database.port) && admin(paths, &Place::bundled(config, secrets), "ping")? {
@@ -392,7 +395,10 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
         sleep(Duration::from_millis(200));
     }
 
-    fail("MySQL was not ready in time.")
+    logged(
+        "The database was not ready in time. The computer may be busy. Start it once more, or look in the folder {} for the reason.",
+        &paths.logs(),
+    )
 }
 
 pub(crate) fn admin(paths: &Paths, place: &Place, action: &str) -> Result<bool> {
@@ -400,7 +406,7 @@ pub(crate) fn admin(paths: &Paths, place: &Place, action: &str) -> Result<bool> 
     let output = command
         .args(["--connect-timeout=5", action])
         .output()
-        .context("mysqladmin cannot be started")?;
+        .at("{} cannot be started.", program(paths, "mysqladmin"))?;
 
     // `ping` succeeds even when the login is refused, and says so on stderr...
     Ok(output.status.success() && !String::from_utf8_lossy(&output.stderr).contains("Access denied"))
@@ -451,7 +457,7 @@ pub(crate) fn dump(paths: &Paths, place: &Place, read: impl FnOnce(&mut dyn Read
         paths,
         command,
         "backup.log",
-        "The database cannot be saved",
+        "The database cannot be saved. Look in {} for the reason.",
         |_, output| output.map_or(Ok(()), |output| read(output)),
     )
 }
@@ -471,7 +477,7 @@ pub(crate) fn import(paths: &Paths, place: &Place, write: impl FnOnce(&mut dyn W
         paths,
         command,
         "restore.log",
-        "The database cannot be filled",
+        "The database cannot be filled. Look in {} for the reason.",
         |input, _| input.map_or(Ok(()), |mut input| write(&mut input)),
     )
 }
@@ -487,7 +493,7 @@ pub(crate) fn query(paths: &Paths, place: &Place, sql: &str) -> Result<Answer> {
         .args(["--default-character-set=utf8mb4", "--execute", sql, &place.name])
         .stdin(Stdio::null())
         .output()
-        .context("mysql cannot be started")?;
+        .at("{} cannot be started.", program(paths, "mysql"))?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);
         return Ok(Ok(text
@@ -515,24 +521,24 @@ fn exchange(
     work: impl FnOnce(Option<std::process::ChildStdin>, Option<&mut std::process::ChildStdout>) -> Result<()>,
 ) -> Result<()> {
     let log = paths.logs().join(log);
-    let errors = fs::File::create(&log).context(format!("{} cannot be written", log.display()))?;
+    let errors = fs::File::create(&log).at("{} cannot be written.", &log)?;
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(errors)
         .spawn()
-        .context(problem.to_string())?;
+        .at(problem, &log)?;
 
     let result = work(child.stdin.take(), child.stdout.as_mut());
     if matches!(result, Err(Error::Cancelled)) {
         let _ = child.kill();
     }
     drop(child.stdout.take());
-    let status = child.wait().context(problem.to_string())?;
+    let status = child.wait().at(problem, &log)?;
 
     // When the program gave up, its log explains more than the broken connection to it...
     match result {
         Err(Error::Cancelled) => Err(Error::Cancelled),
-        _ if !status.success() => fail(format!("{problem}. See {}.", log.display())),
+        _ if !status.success() => logged(problem, &log),
         result => result,
     }
 }
@@ -613,7 +619,7 @@ mod windows {
     use sha2::{Digest, Sha256};
 
     use crate::config::hex;
-    use crate::{Result, fail};
+    use crate::{Result, known};
 
     /// A folder link that needs no administrator rights. It only points to `home` and holds no data.
     pub fn link(home: &Path) -> Result<PathBuf> {
@@ -623,11 +629,11 @@ mod windows {
         }
 
         if !connect(&link, home) {
-            return fail(format!(
+            return known(
                 "MySQL cannot read the special letters in {}. Move JournalDock to a folder on a local drive \
                  whose name only uses the letters A-Z, such as D:\\JournalDock.",
-                home.display()
-            ));
+                [home.display().to_string()],
+            );
         }
 
         Ok(link)
@@ -660,7 +666,10 @@ mod windows {
 
     fn location(home: &Path) -> Result<PathBuf> {
         let Some(shared) = std::env::var_os("ProgramData") else {
-            return fail("Windows did not say where its ProgramData folder is.");
+            return known(
+                "Windows did not say where its ProgramData folder is. Restart the computer, then try again.",
+                [],
+            );
         };
         let name = hex(&Sha256::digest(home.as_os_str().as_encoded_bytes())[..8]);
 
@@ -717,7 +726,7 @@ fn program(paths: &Paths, name: &str) -> PathBuf {
 
 pub(crate) fn remove_folder(folder: &Path) -> Result<()> {
     if folder.exists() {
-        fs::remove_dir_all(folder).context(format!("{} cannot be cleared", folder.display()))?;
+        fs::remove_dir_all(folder).at("{} cannot be cleared.", folder)?;
     }
 
     Ok(())

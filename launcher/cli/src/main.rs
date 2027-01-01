@@ -10,7 +10,9 @@ use std::process::ExitCode;
 use journaldock_launcher::config::{Config, Memory, Secrets, Server};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::process::INTERRUPT_ARGUMENT;
-use journaldock_launcher::{Error, Result, Step, moving, server, supervisor};
+use journaldock_launcher::{Context, Error, Result, Step, backup, locked, moving, server, supervisor};
+
+const DATABASE_PASSWORD: &str = "Password of the database user: ";
 
 const HELP: &str = "JournalDock
 
@@ -28,14 +30,15 @@ const HELP: &str = "JournalDock
   --database test SERVER            Check whether JournalDock can use MySQL on another server
   --database use-server SERVER      Move the data to that server
   --database use-bundled            Move the data back to the database of JournalDock itself
-  --backup [FILE]                   Save the database, files, and settings in one ZIP file
+  --backup [--password] [FILE]      Save the database, files, and settings in one ZIP file,
+                                    which nobody can open without the password if you choose one
   --restore FILE [--yes]            Replace all data with a backup
   --reset-password EMAIL            Show a link for choosing a new password
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version
 
 SERVER is --host HOST [--port PORT] [--name DATABASE] [--user USER] [--without-tls].
-The password is asked for, or read from the standard input.";
+Passwords are asked for, or read from the standard input.";
 
 #[cfg(target_os = "linux")]
 const SERVICE_HELP: &str = "
@@ -88,11 +91,15 @@ fn main() -> ExitCode {
         ("--set-db-port", 2) => port(&arguments[1]).and_then(|port| change_settings(None, Some(port), None)),
         ("--set-memory", 2) => match arguments[1].to_str().and_then(Memory::from_name) {
             Some(memory) => change_settings(None, None, Some(memory)),
-            None => Err(Error::Message("Choose low, normal, or high.".into())),
+            None => Err(message("Choose low, normal, or high.")),
         },
         ("--database", _) => database(&arguments[1..]),
-        ("--backup", 1) => back_up(None),
-        ("--backup", 2) => back_up(Some(Path::new(&arguments[1]))),
+        ("--backup", 1) => back_up(None, false),
+        ("--backup", 2) if arguments[1] == "--password" => back_up(None, true),
+        ("--backup", 2) if !is_option(&arguments[1]) => back_up(Some(Path::new(&arguments[1])), false),
+        ("--backup", 3) if arguments[1] == "--password" && !is_option(&arguments[2]) => {
+            back_up(Some(Path::new(&arguments[2])), true)
+        }
         ("--restore", 2) => restore(Path::new(&arguments[1]), false),
         ("--restore", 3) if arguments[2] == "--yes" => restore(Path::new(&arguments[1]), true),
         ("--reset-password", 2) => reset_password(&arguments[1]),
@@ -106,7 +113,7 @@ fn main() -> ExitCode {
             println!("{SERVICE_HELP}");
             Ok(())
         }
-        _ => Err(Error::Message(format!("Unknown command.\n\n{HELP}"))),
+        _ => Err(message(format!("Unknown command.\n\n{HELP}"))),
     };
 
     match result {
@@ -149,18 +156,57 @@ fn progress() -> impl FnMut(Step) -> bool {
     }
 }
 
-fn back_up(target: Option<&Path>) -> Result<()> {
-    let file = supervisor::back_up(&Paths::discover()?, target, &mut progress())?;
+/// A mistyped `--password` must never become the name of a file without one.
+fn is_option(argument: &OsString) -> bool {
+    argument.to_string_lossy().starts_with("--")
+}
+
+fn message(text: impl AsRef<str>) -> Error {
+    Error::known(text.as_ref(), [])
+}
+
+fn back_up(target: Option<&Path>, protect: bool) -> Result<()> {
+    let password = protect.then(new_password).transpose()?;
+    let file = supervisor::back_up(&Paths::discover()?, target, password.as_deref(), &mut progress())?;
     println!("The backup is {}", file.display());
-    println!("It holds secret keys and the identities of reviewers, so keep it somewhere safe.");
+    if protect {
+        println!("Nobody can open it without the password, so keep that somewhere safe.");
+    } else {
+        println!("It holds secret keys and the identities of reviewers, so keep it somewhere safe.");
+    }
     Ok(())
+}
+
+/// Ask for the password of a new backup, twice when a person types it.
+fn new_password() -> Result<String> {
+    if !std::io::stdin().is_terminal() {
+        return password("");
+    }
+
+    println!("Without this password, nobody can ever open the backup again. JournalDock does not keep it.");
+    let chosen = password("Password for the backup: ")?;
+    locked::check_new(&chosen, &password("The same password again: ")?)?;
+
+    Ok(chosen)
+}
+
+/// Ask for the password of a protected backup, and check it while the site still runs.
+fn unlock(file: &Path) -> Result<Option<String>> {
+    if !locked::is_locked(file)? {
+        return Ok(None);
+    }
+
+    let password = password("Password of the backup: ")?;
+    backup::unlock(file, &password)?;
+
+    Ok(Some(password))
 }
 
 /// Ask before all data is replaced, unless the user agreed already.
 fn confirm_restore(agreed: bool) -> Result<()> {
     if !agreed {
         if !std::io::stdin().is_terminal() {
-            return Err(Error::Message("Add --yes to replace all current data.".into()));
+            return Err(message("Add --yes to replace all current data."));
         }
         if !matches!(
             ask("This replaces all current data, which is backed up first. Continue? [y/N]")?.as_str(),
@@ -175,8 +221,9 @@ fn confirm_restore(agreed: bool) -> Result<()> {
 
 fn restore(file: &Path, agreed: bool) -> Result<()> {
     confirm_restore(agreed)?;
+    let password = unlock(file)?;
 
-    let before = supervisor::restore(&Paths::discover()?, file, &mut progress())?;
+    let before = supervisor::restore(&Paths::discover()?, file, password.as_deref(), &mut progress())?;
     println!("The backup has been restored.");
     if let Some(before) = before {
         println!("The data from before is in {}", before.display());
@@ -190,7 +237,7 @@ fn ask(question: &str) -> Result<String> {
     let mut answer = String::new();
     std::io::stdin()
         .read_line(&mut answer)
-        .map_err(|error| Error::Message(error.to_string()))?;
+        .context("The answer cannot be read.")?;
 
     Ok(answer.trim().to_lowercase())
 }
@@ -211,9 +258,7 @@ fn start() -> Result<()> {
 
     if !supervisor::is_installed(&paths) {
         if !std::io::stdin().is_terminal() {
-            return Err(Error::Message(
-                "The database is not installed yet. Use --install first.".into(),
-            ));
+            return Err(message("The database is not installed yet. Use --install first."));
         }
         if !matches!(
             ask("The database is not installed yet. Download MySQL from its official server now? [Y/n]")?.as_str(),
@@ -261,7 +306,7 @@ fn reset_password(email: &OsString) -> Result<()> {
 fn port(text: &OsString) -> Result<u16> {
     text.to_str()
         .and_then(|text| text.parse().ok())
-        .ok_or_else(|| Error::Message("A port is a number from 1 to 65535.".into()))
+        .ok_or_else(|| message("A port is a number from 1 to 65535."))
 }
 
 fn change_settings(app: Option<u16>, database: Option<u16>, memory: Option<Memory>) -> Result<()> {
@@ -291,7 +336,7 @@ fn database(arguments: &[OsString]) -> Result<()> {
         }
         ["test", options @ ..] => {
             let server = parse_server(options)?;
-            let found = moving::test_server(&paths, &server, &password()?, &mut progress())?;
+            let found = moving::test_server(&paths, &server, &password(DATABASE_PASSWORD)?, &mut progress())?;
             println!("JournalDock can use this server, which has MySQL {}.", found.version);
             if found.untested {
                 println!("This version is newer than the ones JournalDock was tested with.");
@@ -300,7 +345,7 @@ fn database(arguments: &[OsString]) -> Result<()> {
         }
         ["use-server", options @ ..] => {
             let server = parse_server(options)?;
-            let saved = moving::use_server(&paths, &server, &password()?, &mut progress())?;
+            let saved = moving::use_server(&paths, &server, &password(DATABASE_PASSWORD)?, &mut progress())?;
             println!(
                 "JournalDock now uses the database {} on {}.",
                 server.name,
@@ -317,7 +362,7 @@ fn database(arguments: &[OsString]) -> Result<()> {
             println!("A backup from before the move is in {}", saved.display());
             Ok(())
         }
-        _ => Err(Error::Message(format!("Unknown command.\n\n{HELP}"))),
+        _ => Err(message(format!("Unknown command.\n\n{HELP}"))),
     }
 }
 
@@ -342,14 +387,14 @@ fn parse_server(options: &[&str]) -> Result<Server> {
             continue;
         }
         let Some(value) = options.next().map(|value| value.to_string()) else {
-            return Err(Error::Message(format!("{option} needs a value.")));
+            return Err(message(format!("{option} needs a value.")));
         };
         match *option {
             "--host" => server.host = value,
             "--port" => server.port = port(&value.into())?,
             "--name" => server.name = value,
             "--user" => server.user = value,
-            _ => return Err(Error::Message(format!("Unknown option {option}."))),
+            _ => return Err(message(format!("Unknown option {option}."))),
         }
     }
 
@@ -357,9 +402,9 @@ fn parse_server(options: &[&str]) -> Result<Server> {
 }
 
 /// Ask for a password without showing it. An argument would be visible to other programs.
-fn password() -> Result<String> {
+fn password(question: &str) -> Result<String> {
     let result = if std::io::stdin().is_terminal() {
-        rpassword::prompt_password("Password of the database user: ")
+        rpassword::prompt_password(question)
     } else {
         let mut line = String::new();
         std::io::stdin()
@@ -367,7 +412,7 @@ fn password() -> Result<String> {
             .map(|_| line.trim_end_matches(['\r', '\n']).to_owned())
     };
 
-    result.map_err(|error| Error::Message(error.to_string()))
+    result.context("The password cannot be read.")
 }
 
 fn stop() -> Result<()> {

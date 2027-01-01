@@ -7,7 +7,7 @@ use crate::config::{Config, Secrets};
 use crate::mysql::Place;
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Result, fail, known};
+use crate::{Context, Result, known, logged, supervisor};
 
 const START_LIMIT: Duration = Duration::from_secs(60);
 /// The exit status of `password:link` when nobody has the email address.
@@ -19,17 +19,17 @@ pub fn migrate(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> 
     let output = command(paths, config, secrets)
         .args(["migrate", "--force"])
         .output()
-        .context("The JournalDock server cannot be started")?;
-    std::fs::write(&log, [output.stdout, output.stderr].concat()).context("The migration log cannot be written")?;
+        .at("{} cannot be started.", program(paths))?;
+    std::fs::write(&log, [output.stdout, output.stderr].concat()).at("{} cannot be written.", &log)?;
 
     if output.status.success() {
         return Ok(());
     }
 
-    fail(format!(
-        "The database tables cannot be prepared. See {}.",
-        log.display()
-    ))
+    logged(
+        "The tables of the database cannot be prepared. Look in {} for the reason.",
+        &log,
+    )
 }
 
 pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Process> {
@@ -45,7 +45,10 @@ pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Proces
     }
 
     server.kill();
-    fail(format!("The application did not start. See {}.", log.display()))
+    logged(
+        "The application did not start. Start it once more, or look in {} for the reason.",
+        &log,
+    )
 }
 
 pub fn start_worker(
@@ -96,16 +99,22 @@ pub fn address_to_open(paths: &Paths, config: &Config) -> Result<String> {
     let output = command(paths, config, &Secrets::load(paths)?)
         .arg("setup:link")
         .output()
-        .context("The JournalDock server cannot be started")?;
+        .at("{} cannot be started.", program(paths))?;
     if !output.status.success() {
-        return fail(format!(
-            "The setup link cannot be made. {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return without_link(paths, &output.stderr);
     }
 
     let link = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     Ok(if link.is_empty() { url(config) } else { link })
+}
+
+fn without_link(paths: &Paths, reason: &[u8]) -> Result<String> {
+    supervisor::log(paths, String::from_utf8_lossy(reason).trim());
+
+    logged(
+        "The link cannot be made. Try again, or look in {} for the reason.",
+        &supervisor::log_file(paths),
+    )
 }
 
 /// A link that lets the user with this email address choose a new password.
@@ -114,15 +123,12 @@ pub fn password_link(paths: &Paths, config: &Config, email: &str) -> Result<Stri
     let output = command(paths, config, &Secrets::load(paths)?)
         .args(["password:link", "--", email])
         .output()
-        .context("The JournalDock server cannot be started")?;
+        .at("{} cannot be started.", program(paths))?;
 
     match output.status.code() {
         Some(0) => Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned()),
         Some(NO_SUCH_USER) => known("No user has the email address {}.", [email.to_owned()]),
-        _ => fail(format!(
-            "The link cannot be made. {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )),
+        _ => without_link(paths, &output.stderr),
     }
 }
 

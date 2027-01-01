@@ -53,9 +53,12 @@ export component Panel inherits Window {
     // Negative while there is nothing to measure.
     in property <float> progress: -1;
     in-out property <string> message;
+    // Whether the logs explain the message.
+    in property <bool> message-in-log;
     in-out property <string> success;
     // The chosen file, while asking whether to restore it.
     in property <string> backup;
+    in property <bool> backup-locked;
     in-out property <string> app-port;
     in-out property <string> database-port;
     // 0 is low, 1 is normal, and 2 is high.
@@ -78,9 +81,10 @@ export component Panel inherits Window {
     callback test-server(ServerForm);
     callback use-server(ServerForm);
     callback use-bundled();
-    callback back-up();
+    // Whether to protect the backup, and its password typed twice.
+    callback back-up(bool, string, string);
     callback choose-backup();
-    callback restore();
+    callback restore(string);
     callback change-password(string);
 
     title: "JournalDock";
@@ -361,14 +365,83 @@ export component Panel inherits Window {
                 text: Words.t("The current data is backed up first. The site is not available meanwhile.");
                 wrap: word-wrap;
             }
-            HorizontalLayout {
+            if root.backup-locked: Text { text: Words.t("Password of this backup"); }
+            if root.backup-locked: LineEdit {
+                input-type: password;
+                accessible-label: Words.t("Password of this backup");
+                edited(text) => { restoring.password = text; }
+            }
+            restoring := HorizontalLayout {
+                property <string> password;
+
                 spacing: 8px;
                 alignment: end;
-                Button { text: Words.t("Cancel"); clicked => { root.page = 0; } }
+                Button {
+                    text: Words.t("Cancel");
+                    clicked => {
+                        root.message = "";
+                        root.page = 0;
+                    }
+                }
                 Button {
                     text: Words.t("Replace the data");
                     primary: true;
-                    clicked => { root.restore(); }
+                    enabled: root.stage != Stage.working && (!root.backup-locked || restoring.password != "");
+                    clicked => { root.restore(restoring.password); }
+                }
+            }
+            if root.stage == Stage.working: Text { text: root.doing; }
+        }
+
+        if root.page == 6: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: Words.t("The backup holds the database, all files, and the settings. The site stays available.");
+                wrap: word-wrap;
+            }
+            protect := CheckBox {
+                text: Words.t("Protect the backup with a password");
+                // The fields are empty when they appear again, so forget what was in them.
+                toggled => {
+                    saving.password = "";
+                    saving.repeated = "";
+                }
+            }
+            if protect.checked: Text {
+                text: Words.t("Without this password, nobody can ever open the backup again. JournalDock does not keep it, so write it down.");
+                color: #b45309;
+                wrap: word-wrap;
+            }
+            if protect.checked: Text { text: Words.t("Password, at least 8 characters"); }
+            if protect.checked: LineEdit {
+                input-type: password;
+                accessible-label: Words.t("Password, at least 8 characters");
+                edited(text) => { saving.password = text; }
+            }
+            if protect.checked: Text { text: Words.t("The same password again"); }
+            if protect.checked: LineEdit {
+                input-type: password;
+                accessible-label: Words.t("The same password again");
+                edited(text) => { saving.repeated = text; }
+            }
+            saving := HorizontalLayout {
+                property <string> password;
+                property <string> repeated;
+
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: Words.t("Cancel");
+                    clicked => {
+                        root.message = "";
+                        root.page = 0;
+                    }
+                }
+                Button {
+                    text: Words.t("Back up");
+                    primary: true;
+                    enabled: root.stage != Stage.working;
+                    clicked => { root.back-up(protect.checked, saving.password, saving.repeated); }
                 }
             }
         }
@@ -417,6 +490,11 @@ export component Panel inherits Window {
             accessible-role: text;
         }
 
+        if root.message != "" && root.message-in-log: HorizontalLayout {
+            alignment: LayoutAlignment.start;
+            Button { text: Words.t("Open logs"); clicked => { root.open-logs(); } }
+        }
+
         Rectangle { vertical-stretch: 1; }
 
         if root.page == 0: HorizontalLayout {
@@ -425,7 +503,11 @@ export component Panel inherits Window {
                 text: Words.t("Back up");
                 horizontal-stretch: 1;
                 enabled: root.installed && (root.stage == Stage.stopped || root.stage == Stage.running);
-                clicked => { root.back-up(); }
+                clicked => {
+                    root.message = "";
+                    root.success = "";
+                    root.page = 6;
+                }
             }
             Button {
                 text: Words.t("Restore a backup");

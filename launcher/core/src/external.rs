@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::config::{Secrets, Server};
 use crate::mysql::{self, OWNER, Place};
 use crate::paths::Paths;
-use crate::{Context, Result, known};
+use crate::{Result, known};
 
 /// The oldest version that JournalDock works with, which is also the newest one it was tested with.
 const TESTED: (u32, u32) = (9, 7);
@@ -91,9 +91,7 @@ fn greeting(host: &str, port: u16) -> Result<String> {
     let Some(stream) = connected else {
         return unreachable();
     };
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .context("The server cannot be read")?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
 
     // A packet has a four-byte header. Then follow protocol version 10 and a text that ends with zero...
     let mut stream = BufReader::new(stream).take(200);

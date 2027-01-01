@@ -6,7 +6,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Paths;
-use crate::{Context, Error, Result, fail, known, port};
+use crate::{Context, Error, Result, known, port};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,14 +140,13 @@ pub struct Secrets {
 impl Config {
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config().join("journaldock.toml");
-        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
+        let text = fs::read_to_string(&file).at("{} cannot be read.", &file)?;
 
         Self::parse(&text)
     }
 
     fn parse(text: &str) -> Result<Self> {
-        let config: Self = toml::from_str(text)
-            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
+        let config: Self = toml::from_str(text).map_err(mistake)?;
 
         config.checked()
     }
@@ -163,8 +162,9 @@ impl Config {
     fn checked(mut self) -> Result<Self> {
         self.database.server = self.database.server.map(Server::checked).transpose()?;
         if self.database.source == Source::External && self.database.server.is_none() {
-            return fail(
-                "journaldock.toml has a mistake: source = \"external\" needs the settings in [database.server].",
+            return known(
+                "The file journaldock.toml has a mistake: source = \"external\" needs the settings in [database.server].",
+                [],
             );
         }
         if self.app.port == 0 || self.database.port == 0 {
@@ -207,7 +207,7 @@ impl Config {
     /// Write these settings, keeping the comments and everything else in the file.
     pub(crate) fn save(&self, paths: &Paths) -> Result<()> {
         let file = paths.config().join("journaldock.toml");
-        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
+        let text = fs::read_to_string(&file).at("{} cannot be read.", &file)?;
         let changed = self.put_in(&text)?;
         Self::parse(&changed)?;
 
@@ -217,7 +217,7 @@ impl Config {
         // Replacing the file in one step keeps the old settings when the computer stops halfway...
         let unfinished = file.with_extension("toml.new");
         write_new(&unfinished, &changed)?;
-        fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
+        fs::rename(unfinished, &file).at("{} cannot be written.", &file)
     }
 
     /// Settings from another installation, with the ports and the database of this one.
@@ -229,9 +229,7 @@ impl Config {
     }
 
     fn put_in(&self, text: &str) -> Result<String> {
-        let mut document: toml_edit::DocumentMut = text
-            .parse()
-            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
+        let mut document: toml_edit::DocumentMut = text.parse().map_err(mistake)?;
 
         let database = &self.database;
         put(&mut document, &["app"], "port", i64::from(self.app.port));
@@ -300,13 +298,25 @@ fn put(document: &mut toml_edit::DocumentMut, tables: &[&str], name: &str, value
     item[name] = toml_edit::Item::Value(value);
 }
 
+fn mistake(error: impl std::fmt::Display) -> Error {
+    Error::known(
+        "The file journaldock.toml has a mistake. Correct it with a text editor, then try again.\n{}",
+        [error.to_string()],
+    )
+}
+
 impl Secrets {
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config().join("secrets.toml");
-        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
+        let text = fs::read_to_string(&file).at("{} cannot be read.", &file)?;
 
         // The parse error would quote the secret, so leave it out...
-        toml::from_str(&text).map_err(|_| Error::Message("secrets.toml has a mistake.".into()))
+        toml::from_str(&text).or_else(|_| {
+            known(
+                "The file secrets.toml has a mistake. Restore a backup to get a correct one.",
+                [],
+            )
+        })
     }
 
     pub fn create(paths: &Paths) -> Result<()> {
@@ -331,18 +341,21 @@ impl Secrets {
         let unfinished = file.with_extension("toml.new");
         write_new(&unfinished, &self.to_text()?)?;
 
-        fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
+        fs::rename(unfinished, &file).at("{} cannot be written.", &file)
     }
 
     pub(crate) fn to_text(&self) -> Result<String> {
-        toml::to_string(self).map_err(|error| Error::Message(error.to_string()))
+        toml::to_string(self)
+            .map_err(std::io::Error::other)
+            .context("The passwords of the database cannot be saved.")
     }
 }
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes)
-        .map_err(|error| Error::Message(format!("Random numbers are not available: {error}")))?;
+        .map_err(|error| std::io::Error::other(error.to_string()))
+        .context("The system gives no random numbers, which passwords need.")?;
 
     Ok(bytes)
 }
@@ -359,10 +372,9 @@ pub(crate) fn token() -> Result<String> {
 pub(crate) fn write_new(file: &Path, text: &str) -> Result<()> {
     use std::io::Write;
 
-    let context = || format!("{} cannot be written", file.display());
     let mut handle = create_private(file)?;
-    handle.write_all(text.as_bytes()).context(context())?;
-    handle.sync_all().context(context())
+    handle.write_all(text.as_bytes()).at("{} cannot be written.", file)?;
+    handle.sync_all().at("{} cannot be written.", file)
 }
 
 /// Create a file that only the current user may read, where the system supports it.
@@ -372,9 +384,7 @@ pub(crate) fn create_private(file: &Path) -> Result<fs::File> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
-    options
-        .open(file)
-        .context(format!("{} cannot be written", file.display()))
+    options.open(file).at("{} cannot be written.", file)
 }
 
 #[cfg(test)]

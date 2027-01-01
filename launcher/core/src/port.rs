@@ -1,6 +1,6 @@
 use std::net::{Ipv4Addr, TcpListener};
 
-use crate::{Result, fail, known};
+use crate::{Result, known};
 
 pub fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() && !system::is_used(port)
@@ -10,7 +10,10 @@ pub fn is_free(port: u16) -> bool {
 pub fn find_free(preferred: u16) -> Result<u16> {
     match (preferred..=preferred.saturating_add(200)).find(|port| is_free(*port)) {
         Some(port) => Ok(port),
-        None => fail(format!("There is no free port near {preferred}.")),
+        None => known(
+            "There is no free port near {}. Choose another one in the settings.",
+            [preferred.to_string()],
+        ),
     }
 }
 
@@ -22,11 +25,11 @@ pub fn ensure_free(port: u16) -> Result<()> {
     let free = find_free(port)?.to_string();
     match system::owner(port) {
         Some(owner) => known(
-            "Port {} is in use by {}. Port {} is free to use.",
+            "Port {} is in use by {}. Close that program, or choose port {}, which is free.",
             [port.to_string(), owner, free],
         ),
         None => known(
-            "Port {} is in use by another program. Port {} is free to use.",
+            "Port {} is in use by another program. Close that program, or choose port {}, which is free.",
             [port.to_string(), free],
         ),
     }

@@ -1,6 +1,6 @@
 # Security
 
-> Mostly a design. The MySQL download check, the local-only database, TLS to MySQL on another server, the random passwords, the protected setup, and the limit on sign-in attempts already work.
+> Mostly a design. The MySQL download check, the local-only database, TLS to MySQL on another server, the random passwords, the protected setup, the limit on sign-in attempts, and backups with a password already work.
 
 | Threat | Protection |
 | --- | --- |
@@ -15,6 +15,7 @@
 | A leaked password link | It works once, for 30 minutes, and can only be made on the computer that runs JournalDock |
 | Repeated sign-in attempts | Rate limiting, and *planned* two-factor authentication |
 | Eavesdropping on a connection to MySQL on another server | TLS is required unless you turn it off. To also make sure that it is the right server, put the certificate of its authority in `data/config/database-ca.pem`. The server's certificate must then carry its address as a subject alternative name, which the ones that MySQL makes by itself don't. Without that file, the connection is encrypted but the server's identity isn't checked |
+| A lost or stolen backup | A backup can have a password. It is then encrypted as a whole in the [age](https://age-encryption.org) format, with scrypt (N = 2^17, r = 8) against guessing. The password is never stored, logged, or given as a command argument. Without a password, the file is readable for anyone who has it |
 | Leaked cloud keys | Encrypted, never logged, and limited to one bucket |
 | Dangerous uploads | The type is checked from the contents, and files are stored outside the public folder |
 

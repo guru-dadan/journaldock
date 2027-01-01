@@ -2,11 +2,14 @@
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
+use std::path::Path;
 use std::process::ExitCode;
 
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::service::{self, Service};
 use journaldock_launcher::{Error, Result, supervisor};
+
+use crate::message;
 
 /// Prints where the site is, and the setup link. Root lets the service's user do this.
 pub const SHOW_ADDRESS: &str = "--internal-show-address";
@@ -106,19 +109,22 @@ fn start(paths: &Paths, user: &str) -> Result<ExitCode> {
 /// Do something that needs JournalDock to be stopped, and start it again even when that fails.
 fn while_stopped(paths: &Paths, user: &str, command: &str, arguments: &[OsString]) -> Result<ExitCode> {
     let mut arguments = arguments.to_vec();
+    let mut password = None;
     if command == "--restore" {
         let agreed = arguments.iter().any(|argument| argument == "--yes");
         crate::confirm_restore(agreed)?;
         if !agreed {
             arguments.push("--yes".into());
         }
+        // A wrong password is no reason to stop the site...
+        password = crate::unlock(Path::new(&arguments[1]))?;
     }
 
     let active = service::is_active();
     if active {
         service::stop()?;
     }
-    let result = run_as(paths, user, &arguments);
+    let result = run_with(paths, user, &arguments, password.as_deref());
     if active {
         service::start(paths)?;
     }
@@ -127,7 +133,11 @@ fn while_stopped(paths: &Paths, user: &str, command: &str, arguments: &[OsString
 }
 
 fn run_as(paths: &Paths, user: &str, arguments: &[OsString]) -> Result<ExitCode> {
-    let status = service::run_as(paths, user, arguments)?;
+    run_with(paths, user, arguments, None)
+}
+
+fn run_with(paths: &Paths, user: &str, arguments: &[OsString], input: Option<&str>) -> Result<ExitCode> {
+    let status = service::run_as(paths, user, arguments, input)?;
 
     Ok(if status.success() {
         ExitCode::SUCCESS
@@ -139,7 +149,7 @@ fn run_as(paths: &Paths, user: &str, arguments: &[OsString]) -> Result<ExitCode>
 fn needs_sudo(paths: &Paths, arguments: &[OsString]) -> Error {
     let arguments: Vec<_> = arguments.iter().map(|argument| argument.to_string_lossy()).collect();
 
-    message(&format!(
+    message(format!(
         "JournalDock runs as a service, so this needs sudo:\nsudo '{}' {}",
         paths.command.display(),
         arguments.join(" ")
@@ -151,8 +161,4 @@ pub fn show_hint() {
     if !service::is_internal() && Service::find().is_none() && std::io::stdout().is_terminal() {
         println!("To let JournalDock start with the computer, run this command again with sudo.");
     }
-}
-
-fn message(text: &str) -> Error {
-    Error::Message(text.into())
 }

@@ -76,6 +76,13 @@ sudo "$CLI" --backup "$RUNNER_TEMP/service.zip"
 echo changed > "$DATA/data/files/private/1/Sub/a.bin"
 sudo "$CLI" --restore "$RUNNER_TEMP/service.zip" --yes
 bash "$here/package.sh" show | diff "$RUNNER_TEMP/service-expected.txt" -
+printf '%s\n' "$BACKUP_PASSWORD" | sudo "$CLI" --backup --password "$RUNNER_TEMP/service.zip.age"
+echo changed > "$DATA/data/files/private/1/Sub/a.bin"
+before=$(main_process)
+echo 'another password' | refused 'not the password' sudo "$CLI" --restore "$RUNNER_TEMP/service.zip.age" --yes
+test "$before" = "$(main_process)"
+printf '%s\n' "$BACKUP_PASSWORD" | sudo "$CLI" --restore "$RUNNER_TEMP/service.zip.age" --yes
+bash "$here/package.sh" show | diff "$RUNNER_TEMP/service-expected.txt" -
 refused missing.zip sudo "$CLI" --restore missing.zip --yes
 sudo "$CLI" --restart
 wait_until_running "$CLI" --status

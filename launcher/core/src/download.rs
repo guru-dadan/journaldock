@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 
 use crate::config::hex;
-use crate::{Context, Error, Report, Result, Step, fail, known, step};
+use crate::{Context, Error, Notice, Report, Result, Step, known, step};
 
 /// Give up when a connection stays open but sends nothing for this long.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+const UNPACKABLE: &str = "The MySQL package cannot be unpacked. Delete it from data/downloads, then try again.";
 
 /// Download `urls` in turn into `target`, continuing a partial file, and accept only `sha256`.
 pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) -> Result<()> {
@@ -19,7 +20,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) 
     }
 
     let partial = target.with_extension("part");
-    let mut last = Error::Message("There is no download address.".into());
+    let mut last = Error::known("MySQL has no download address.", []);
 
     for url in urls {
         match transfer(url, &partial, report) {
@@ -31,7 +32,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) 
                     continue;
                 }
 
-                return fs::rename(&partial, target).context("The download cannot be saved");
+                return fs::rename(&partial, target).at("{} cannot be written.", target);
             }
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(error) => last = error,
@@ -76,7 +77,7 @@ fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
         .append(resumed)
         .truncate(!resumed)
         .open(partial)
-        .context("The download file cannot be created")?;
+        .at("{} cannot be written.", partial)?;
 
     // Reading can block for a long time, so it happens elsewhere while this thread notices a cancellation...
     let (sender, receiver) = sync_channel(16);
@@ -100,8 +101,7 @@ fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
         match receiver.recv_timeout(Duration::from_millis(300)) {
             Ok(Ok(part)) if part.is_empty() => break,
             Ok(Ok(part)) => {
-                file.write_all(&part)
-                    .context("The download cannot be written to disk")?;
+                file.write_all(&part).at("{} cannot be written.", partial)?;
                 done += part.len() as u64;
                 heard = Instant::now();
             }
@@ -112,7 +112,7 @@ fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
         step(report, Step::Downloading { done, total })?;
     }
 
-    file.sync_all().context("The download cannot be written to disk")
+    file.sync_all().at("{} cannot be written.", partial)
 }
 
 fn interrupted<T>(reason: impl ToString) -> Result<T> {
@@ -123,9 +123,9 @@ fn interrupted<T>(reason: impl ToString) -> Result<T> {
 }
 
 pub fn verify(file: &Path, expected: &str) -> Result<()> {
-    let mut reader = File::open(file).context(format!("{} cannot be opened", file.display()))?;
+    let mut reader = File::open(file).at("{} cannot be opened.", file)?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut reader, &mut hasher).context("The file cannot be read")?;
+    std::io::copy(&mut reader, &mut hasher).at("{} cannot be read.", file)?;
 
     if hex(&hasher.finalize()) == expected {
         return Ok(());
@@ -139,7 +139,7 @@ pub fn verify(file: &Path, expected: &str) -> Result<()> {
 
 /// Extract an archive without its top folder, keeping only the paths `wanted` accepts.
 pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
-    let file = File::open(archive).context(format!("{} cannot be opened", archive.display()))?;
+    let file = File::open(archive).at("{} cannot be opened.", archive)?;
     let name = archive.to_string_lossy();
 
     if name.ends_with(".zip") {
@@ -155,11 +155,14 @@ pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool, report:
         return extract_tar(liblzma::read::XzDecoder::new(file), target, wanted, report);
     }
 
-    fail(format!("The archive type of {name} is not supported."))
+    known("{} is not a package that JournalDock can unpack.", [name.into_owned()])
 }
 
 fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
-    let broken = |error: zip::result::ZipError| Error::Message(format!("The ZIP archive is damaged: {error}"));
+    let broken = |error: zip::result::ZipError| Error::Io {
+        notice: Notice::new(UNPACKABLE, []),
+        source: error.into(),
+    };
     let mut archive = zip::ZipArchive::new(file).map_err(broken)?;
 
     for index in 0..archive.len() {
@@ -174,8 +177,8 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool, report: &mu
 
         let output = target.join(path);
         create_parent(&output)?;
-        let mut file = File::create(&output).context(format!("{} cannot be created", output.display()))?;
-        std::io::copy(&mut entry, &mut file).context(format!("{} cannot be extracted", output.display()))?;
+        let mut file = File::create(&output).at("{} cannot be created.", &output)?;
+        std::io::copy(&mut entry, &mut file).at("{} cannot be written.", &output)?;
     }
 
     Ok(())
@@ -184,10 +187,10 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool, report: &mu
 fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool, report: &mut Report) -> Result<()> {
     let mut archive = tar::Archive::new(reader);
 
-    for entry in archive.entries().context("The TAR archive is damaged")? {
+    for entry in archive.entries().context(UNPACKABLE)? {
         step(report, Step::Extracting)?;
-        let mut entry = entry.context("The TAR archive is damaged")?;
-        let path = entry.path().context("The TAR archive is damaged")?.into_owned();
+        let mut entry = entry.context(UNPACKABLE)?;
+        let path = entry.path().context(UNPACKABLE)?.into_owned();
         let Some(path) = inner_path(&path)? else { continue };
         if entry.header().entry_type().is_dir() || !wanted(&path) {
             continue;
@@ -195,9 +198,7 @@ fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool, repo
 
         let output = target.join(path);
         create_parent(&output)?;
-        entry
-            .unpack(&output)
-            .context(format!("{} cannot be extracted", output.display()))?;
+        entry.unpack(&output).at("{} cannot be written.", &output)?;
     }
 
     Ok(())
@@ -206,7 +207,7 @@ fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool, repo
 pub(crate) fn create_parent(output: &Path) -> Result<()> {
     let parent = output.parent().unwrap_or(Path::new("."));
 
-    fs::create_dir_all(parent).context(format!("{} cannot be created", parent.display()))
+    fs::create_dir_all(parent).at("{} cannot be created.", parent)
 }
 
 /// Drop the archive's top folder, refusing absolute paths and `..`.
@@ -217,7 +218,12 @@ pub(crate) fn inner_path(path: &Path) -> Result<Option<PathBuf>> {
         match part {
             Component::Normal(part) if !part.to_string_lossy().contains([':', '\\']) => parts.push(part),
             Component::CurDir => {}
-            _ => return fail(format!("The archive contains a dangerous path: {}", path.display())),
+            _ => {
+                return known(
+                    "The package contains a dangerous path, so it is not used: {}",
+                    [path.display().to_string()],
+                );
+            }
         }
     }
 

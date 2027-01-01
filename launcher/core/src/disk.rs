@@ -24,9 +24,9 @@ pub fn size(folder: &Path) -> Result<u64> {
     }
 
     let mut total = 0;
-    for entry in fs::read_dir(folder).context(format!("{} cannot be read", folder.display()))? {
-        let entry = entry.context(format!("{} cannot be read", folder.display()))?;
-        let kind = entry.file_type().context("A file cannot be read")?;
+    for entry in fs::read_dir(folder).at("{} cannot be read.", folder)? {
+        let entry = entry.at("{} cannot be read.", folder)?;
+        let kind = entry.file_type().at("{} cannot be read.", entry.path())?;
         if kind.is_dir() {
             total += size(&entry.path())?;
         } else if kind.is_file() {

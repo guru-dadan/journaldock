@@ -40,13 +40,13 @@ impl Process {
             .create(true)
             .append(true)
             .open(log)
-            .context(format!("{} cannot be opened", log.display()))?;
-        let errors = output.try_clone().context("The log file cannot be opened")?;
+            .at("{} cannot be opened.", log)?;
+        let errors = output.try_clone().at("{} cannot be opened.", log)?;
         let child = command
             .stdout(output)
             .stderr(errors)
             .spawn()
-            .context(format!("{name} cannot be started"))?;
+            .at("{} cannot be started.", name)?;
 
         Ok(Self {
             name,

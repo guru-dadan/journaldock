@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Context, Error, Result, config, fail};
+use crate::{Context, Result, config, known};
 
 /// How another JournalDock program of the same user reaches a running one.
 #[derive(Serialize, Deserialize)]
@@ -17,13 +17,15 @@ struct Control {
 
 /// Answer requests from programs that can read `file`. `handle` returns whether it knows the request.
 pub fn listen(file: &Path, handle: impl Fn(&str) -> bool + Send + 'static) -> Result<()> {
-    let context = "The control channel cannot be opened";
+    let context = "The programs of JournalDock cannot reach each other. A virus scanner or firewall may block them.";
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context(context)?;
     let control = Control {
         port: listener.local_addr().context(context)?.port(),
         token: config::token()?,
     };
-    let text = serde_json::to_string(&control).map_err(|error| Error::Message(error.to_string()))?;
+    let text = serde_json::to_string(&control)
+        .map_err(std::io::Error::from)
+        .context(context)?;
     config::write_new(file, &text)?;
 
     std::thread::spawn(move || {
@@ -47,21 +49,27 @@ fn answer(mut stream: TcpStream, token: &str, handle: &impl Fn(&str) -> bool) ->
 }
 
 pub fn ask(file: &Path, request: &str) -> Result<()> {
-    let text = fs::read_to_string(file).context("JournalDock is not running")?;
-    let control: Control = serde_json::from_str(&text).map_err(|error| Error::Message(error.to_string()))?;
-    let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, control.port).into(), Duration::from_secs(2))
-        .context("JournalDock is not running")?;
+    let control = fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Control>(&text).ok());
+    let connected = control.and_then(|control| {
+        let address = (Ipv4Addr::LOCALHOST, control.port).into();
+        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(2)).ok()?;
+        Some((control, stream))
+    });
+    let Some((control, mut stream)) = connected else {
+        return known("JournalDock is not running.", []);
+    };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
 
-    writeln!(stream, "{} {request}", control.token).context("JournalDock did not respond")?;
     let mut reply = String::new();
-    BufReader::new(stream)
-        .read_line(&mut reply)
-        .context("JournalDock did not respond")?;
+    let answered = writeln!(stream, "{} {request}", control.token)
+        .and_then(|()| BufReader::new(stream).read_line(&mut reply))
+        .is_ok();
 
-    if reply == "ok\n" {
+    if answered && reply == "ok\n" {
         Ok(())
     } else {
-        fail("JournalDock did not respond.")
+        known("JournalDock did not respond. Wait a moment, then try again.", [])
     }
 }

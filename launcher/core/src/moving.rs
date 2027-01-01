@@ -122,7 +122,7 @@ fn move_out(paths: &Paths, server: &Server, password: &str, report: &mut Report)
         external::claim(paths, &secrets, &place)?;
         if let Some((file, rows)) = &saved {
             step(report, Step::CopyingDatabase)?;
-            backup::import(paths, file, &place, Step::CopyingDatabase, report)?;
+            backup::import(paths, file, None, &place, Step::CopyingDatabase, report)?;
             compare(paths, rows, &place, report)?;
         }
         // The application logs in by itself, and it's better to find out now when that fails...
@@ -170,9 +170,9 @@ type Rows = Vec<Vec<String>>;
 
 /// Back up everything, and count the rows that a copy must have too.
 fn save(paths: &Paths, config: &Config, secrets: &Secrets, report: &mut Report) -> Result<(PathBuf, Rows)> {
-    let file = backup::default_file(paths, "before-move");
+    let file = backup::default_file(paths, "before-move", false);
     let rows = supervisor::with_database(paths, config, secrets, || {
-        backup::create(paths, config, secrets, Path::new(&file), report)?;
+        backup::create(paths, config, secrets, Path::new(&file), None, report)?;
         external::count_rows(paths, &Place::current(paths, config, secrets))
     })?;
 

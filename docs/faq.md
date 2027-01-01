@@ -20,6 +20,10 @@ Not to run it. JournalDock is a finished program with its own web server. Only p
 
 In the `data` folder inside the JournalDock folder. On macOS, it is in `~/Library/Application Support/JournalDock/`. If you use [MySQL on another server](database.md#mysql-on-another-server), the database is there instead. **Back up** in the panel saves everything in one file.
 
+## I forgot the password of a backup. Can it be recovered?
+
+No, and nobody else can do it either. That is what protects the file when it is stolen. If the site still runs, make a new backup. See [A password for the backup](backup-and-updates.md#a-password-for-the-backup).
+
 ## Can I look inside the database?
 
 There is no phpMyAdmin, because it would need PHP and another web server. While JournalDock runs, a desktop program such as HeidiSQL or DBeaver can connect to the bundled database from the same computer:
@@ -44,6 +48,10 @@ Not yet. Sending through an SMTP service of your choice is planned. Until then, 
 ## Can it receive submissions and publish articles?
 
 Not yet. You can create journals with a public page. Submissions, peer review, and publishing come next, in the order of the [roadmap](../ROADMAP.md) (in Indonesian).
+
+## Something doesn't work. What now?
+
+The message says what happened and what you can do. [Troubleshooting](troubleshooting.md) explains the common ones, and where to find the details.
 
 ## How do I remove it?
 

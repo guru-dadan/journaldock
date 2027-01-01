@@ -20,6 +20,7 @@ Most of this is still a design. The note at the top of each page says which part
 Each guide is written together with its feature, so that it matches the real application.
 
 - [Getting started](getting-started.md): the setup, your first journal, and forgotten passwords
+- [Troubleshooting](troubleshooting.md): what the messages mean, and where the logs are
 - [Frequently asked questions](faq.md)
 
 Still to be written:
@@ -27,7 +28,6 @@ Still to be written:
 | Guide | Phase |
 | --- | --- |
 | Installing on Windows, Linux, and macOS | 1 |
-| Troubleshooting | 1 |
 | Updating and going back to an older version | 2 |
 | Site administrators and journal managers | 3 |
 | Authors | 4 |

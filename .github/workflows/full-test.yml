@@ -9,6 +9,10 @@ on:
 permissions:
     contents: read
 
+env:
+    # Protects a backup with nothing but sample data, so this is no secret.
+    BACKUP_PASSWORD: 'contoh é 日本'
+
 jobs:
     portable:
         name: Portable (${{ matrix.os }})
@@ -111,12 +115,19 @@ jobs:
                   bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
                   bash .github/scripts/package.sh visit
 
+                  # Other systems restore this one. A wrong password must not change anything.
+                  printf '%s\n' "$BACKUP_PASSWORD" | "$CLI" --backup --password "$RUNNER_TEMP/locked.zip.age"
+                  if grep -q 'Sub/a.bin' "$RUNNER_TEMP/locked.zip.age"; then echo 'The backup is readable.'; exit 1; fi
+                  if echo 'another password' | "$CLI" --restore "$RUNNER_TEMP/locked.zip.age" --yes; then exit 1; fi
+                  bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
+                  bash .github/scripts/package.sh visit
+
             # This only holds the sample data above and passwords that exist nowhere else.
             - uses: actions/upload-artifact@v7
               with:
                   name: backup-${{ matrix.os }}
                   path: |
-                      ${{ runner.temp }}/backup.zip
+                      ${{ runner.temp }}/locked.zip.age
                       ${{ runner.temp }}/expected.txt
                   retention-days: 1
                   if-no-files-found: error
@@ -218,7 +229,7 @@ jobs:
 
             - name: Restore the backup and compare the data
               run: |
-                  "$CLI" --restore backup/backup.zip --yes
+                  printf '%s\n' "$BACKUP_PASSWORD" | "$CLI" --restore backup/locked.zip.age --yes
                   "$CLI" --start
                   bash .github/scripts/package.sh visit
                   bash .github/scripts/package.sh show | diff backup/expected.txt -
