@@ -14,7 +14,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn Fn
     }
 
     let partial = target.with_extension("part");
-    let mut last = Error::Message("Tidak ada alamat unduhan.".into());
+    let mut last = Error::Message("There is no download address.".into());
 
     for url in urls {
         match transfer(url, &partial, progress) {
@@ -25,7 +25,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, progress: &mut dyn Fn
                     continue;
                 }
 
-                return fs::rename(&partial, target).context("Unduhan tidak dapat disimpan");
+                return fs::rename(&partial, target).context("The download cannot be saved");
             }
             Err(error) => last = error,
         }
@@ -45,7 +45,7 @@ fn transfer(url: &str, partial: &Path, progress: &mut dyn FnMut(u64, u64)) -> Re
         Ok(response) => response,
         // The partial file is already complete, so let the checksum decide...
         Err(ureq::Error::StatusCode(416)) => return Ok(()),
-        Err(error) => return fail(format!("Unduhan dari {url} gagal: {error}")),
+        Err(error) => return fail(format!("The download from {url} failed: {error}")),
     };
 
     let resumed = response.status().as_u16() == 206;
@@ -62,45 +62,45 @@ fn transfer(url: &str, partial: &Path, progress: &mut dyn FnMut(u64, u64)) -> Re
         .append(resumed)
         .truncate(!resumed)
         .open(partial)
-        .context("Berkas unduhan tidak dapat dibuat")?;
+        .context("The download file cannot be created")?;
     let mut body = response.into_body().into_reader();
     let mut buffer = vec![0; 256 * 1024];
 
     loop {
         let count = body
             .read(&mut buffer)
-            .context("Unduhan terputus; jalankan lagi untuk melanjutkan")?;
+            .context("The download was interrupted; run the command again to continue")?;
         if count == 0 {
             break;
         }
 
         file.write_all(&buffer[..count])
-            .context("Unduhan tidak dapat ditulis ke disk")?;
+            .context("The download cannot be written to disk")?;
         done += count as u64;
         progress(done, total);
     }
 
-    file.sync_all().context("Unduhan tidak dapat ditulis ke disk")
+    file.sync_all().context("The download cannot be written to disk")
 }
 
 pub fn verify(file: &Path, expected: &str) -> Result<()> {
-    let mut reader = File::open(file).context(format!("{} tidak dapat dibuka", file.display()))?;
+    let mut reader = File::open(file).context(format!("{} cannot be opened", file.display()))?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut reader, &mut hasher).context("Berkas tidak dapat dibaca")?;
+    std::io::copy(&mut reader, &mut hasher).context("The file cannot be read")?;
 
     if hex(&hasher.finalize()) == expected {
         return Ok(());
     }
 
     fail(format!(
-        "{} rusak atau bukan berkas resmi (SHA-256 tidak cocok).",
+        "{} is damaged or not the official file (its SHA-256 does not match).",
         file.display()
     ))
 }
 
 /// Extract an archive without its top folder, keeping only the paths `wanted` accepts.
 pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
-    let file = File::open(archive).context(format!("{} tidak dapat dibuka", archive.display()))?;
+    let file = File::open(archive).context(format!("{} cannot be opened", archive.display()))?;
     let name = archive.to_string_lossy();
 
     if name.ends_with(".zip") {
@@ -116,11 +116,11 @@ pub fn extract(archive: &Path, target: &Path, wanted: fn(&Path) -> bool) -> Resu
         return extract_tar(liblzma::read::XzDecoder::new(file), target, wanted);
     }
 
-    fail(format!("Jenis arsip {name} tidak dikenal."))
+    fail(format!("The archive type of {name} is not supported."))
 }
 
 fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
-    let broken = |error: zip::result::ZipError| Error::Message(format!("Arsip ZIP rusak: {error}"));
+    let broken = |error: zip::result::ZipError| Error::Message(format!("The ZIP archive is damaged: {error}"));
     let mut archive = zip::ZipArchive::new(file).map_err(broken)?;
 
     for index in 0..archive.len() {
@@ -134,8 +134,8 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<(
 
         let output = target.join(path);
         create_parent(&output)?;
-        let mut file = File::create(&output).context(format!("{} tidak dapat dibuat", output.display()))?;
-        std::io::copy(&mut entry, &mut file).context(format!("{} tidak dapat diekstrak", output.display()))?;
+        let mut file = File::create(&output).context(format!("{} cannot be created", output.display()))?;
+        std::io::copy(&mut entry, &mut file).context(format!("{} cannot be extracted", output.display()))?;
     }
 
     Ok(())
@@ -144,9 +144,9 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<(
 fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool) -> Result<()> {
     let mut archive = tar::Archive::new(reader);
 
-    for entry in archive.entries().context("Arsip TAR rusak")? {
-        let mut entry = entry.context("Arsip TAR rusak")?;
-        let path = entry.path().context("Arsip TAR rusak")?.into_owned();
+    for entry in archive.entries().context("The TAR archive is damaged")? {
+        let mut entry = entry.context("The TAR archive is damaged")?;
+        let path = entry.path().context("The TAR archive is damaged")?.into_owned();
         let Some(path) = inner_path(&path)? else { continue };
         if entry.header().entry_type().is_dir() || !wanted(&path) {
             continue;
@@ -156,7 +156,7 @@ fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool) -> R
         create_parent(&output)?;
         entry
             .unpack(&output)
-            .context(format!("{} tidak dapat diekstrak", output.display()))?;
+            .context(format!("{} cannot be extracted", output.display()))?;
     }
 
     Ok(())
@@ -165,7 +165,7 @@ fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool) -> R
 fn create_parent(output: &Path) -> Result<()> {
     let parent = output.parent().unwrap_or(Path::new("."));
 
-    fs::create_dir_all(parent).context(format!("{} tidak dapat dibuat", parent.display()))
+    fs::create_dir_all(parent).context(format!("{} cannot be created", parent.display()))
 }
 
 /// Drop the archive's top folder, refusing absolute paths and `..`.
@@ -176,7 +176,7 @@ fn inner_path(path: &Path) -> Result<Option<PathBuf>> {
         match part {
             Component::Normal(part) if !part.to_string_lossy().contains([':', '\\']) => parts.push(part),
             Component::CurDir => {}
-            _ => return fail(format!("Arsip berisi path berbahaya: {}", path.display())),
+            _ => return fail(format!("The archive contains a dangerous path: {}", path.display())),
         }
     }
 

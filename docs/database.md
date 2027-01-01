@@ -1,61 +1,61 @@
 # Database
 
-> Database bawaan sudah berjalan di Windows. Panel, tombol, dan MySQL di server lain masih rancangan.
+> The bundled database works. The panel, its buttons, and MySQL on another server are still a design.
 
-JournalDock memakai MySQL. Ada dua cara menyediakannya.
+JournalDock uses MySQL. There are two ways to provide it.
 
-| | Bawaan | Server lain |
+| | Bundled | Another server |
 | --- | --- | --- |
-| Kapan dipakai | Hampir semua pemakaian | Sudah ada server MySQL di kampus, kantor, atau layanan cloud |
-| MySQL diunduh? | Ya, lewat panel atau CLI | Tidak |
-| Dijalankan dan dihentikan oleh | JournalDock | Pengelola server tersebut |
-| Letak data | `data/mysql/` | Di server tersebut |
-| Yang perlu diisi | Tidak ada | Alamat, port, nama database, pengguna, kata sandi |
+| When to use | Almost always | When a campus, office, or cloud service already has a MySQL server |
+| Is MySQL downloaded? | Yes, through the panel or CLI | No |
+| Started and stopped by | JournalDock | That server's administrator |
+| Data location | `data/mysql/` | On that server |
+| What to fill in | Nothing | Address, port, database name, user, password |
 
-## Database bawaan
+## Bundled database
 
-| Sumber MySQL 9.7.4.1 | Ukuran unduhan |
+| MySQL 9.7.4.1 package | Download size |
 | --- | --- |
-| Windows, ZIP resmi | 344 MB |
-| macOS, paket resmi | 174 MB (Apple Silicon), 182 MB (Intel, versi 9.7.4) |
-| Linux, paket minimal resmi | 88 MB |
+| Windows, official ZIP | 344 MB |
+| macOS, official package | 174 MB (Apple Silicon), 182 MB (Intel, version 9.7.4) |
+| Linux, official minimal package | 88 MB |
 
-Mac Intel memakai 9.7.4, karena Oracle tidak menyediakan tambalan keamanan 9.7.4.1 untuknya.
+Intel Macs use 9.7.4, because Oracle doesn't provide the 9.7.4.1 security release for them.
 
-- Unduhan selalu langsung dari server resmi MySQL. Versi dan SHA-256 yang diterima sudah ditetapkan di dalam rilis JournalDock.
-- Unduhan dapat dilanjutkan bila terputus. Setelah diekstrak, berkas debug dibuang.
-- Tombol **Pilih berkas** menerima ZIP yang sudah diunduh, untuk komputer tanpa internet.
-- Database hanya diunduh sekali. Memperbarui JournalDock tidak mengunduhnya lagi, kecuali versi MySQL-nya naik.
-- Data MySQL bawaan selalu di disk lokal, tidak pernah di folder jaringan.
+- The download always comes directly from the official MySQL server. Each JournalDock release fixes the version and SHA-256 it accepts.
+- An interrupted download can continue. Debug files are left out when it is extracted.
+- For a computer without internet, `--install --mysql-file FILE` accepts a package you already downloaded. The panel will have a **Choose file** button for this.
+- The database is downloaded once. Updating JournalDock doesn't download it again, unless its MySQL version changes.
+- The bundled MySQL's data is always on a local disk, never in a network folder.
 
-## MySQL di server lain
+## MySQL on another server
 
-Diatur lewat panel, `journaldock --database`, atau langsung di [berkas konfigurasi](konfigurasi.md).
+Set it up through the panel, `journaldock --database`, or directly in the [configuration file](configuration.md).
 
-Sebelum pengaturan disimpan, tombol **Uji koneksi** memeriksa:
+Before the settings are saved, **Test connection** checks that:
 
-1. Server dapat dihubungi dan kata sandinya benar.
-2. Servernya MySQL versi 9.7 ke atas. Versi lebih lama dan MariaDB ditolak dengan penjelasan. Versi yang lebih baru daripada yang sudah diuji diterima dengan pemberitahuan.
-3. Pengguna punya hak membuat dan mengubah tabel di database itu.
-4. Database kosong, atau memang milik JournalDock. Database aplikasi lain tidak disentuh.
-5. Tidak ada JournalDock lain yang sedang memakainya.
+1. The server can be reached and the password is right.
+2. The server is MySQL 9.7 or later. Older versions and MariaDB are refused with an explanation. Versions newer than the tested ones are accepted with a notice.
+3. The user may create and change tables in that database.
+4. The database is empty or already belongs to JournalDock. Another application's database is never touched.
+5. No other JournalDock is using it.
 
-Aturan lain:
+Other rules:
 
-- Koneksi ke komputer lain wajib memakai TLS. Mematikannya harus dilakukan dengan sengaja dan disertai peringatan.
-- Gunakan akun khusus yang hanya berhak atas satu database, bukan `root`.
-- Panel tetap menampilkan status koneksi, tetapi tidak punya tombol Jalankan atau Hentikan untuk server ini.
-- Bila koneksi putus, situs menampilkan halaman gangguan dan mencoba lagi. JournalDock tidak pernah beralih diam-diam ke database bawaan, karena data akan terpecah.
+- A connection to another computer must use TLS. Turning it off has to be deliberate and comes with a warning.
+- Use an account with rights to one database only, not `root`.
+- The panel still shows the connection's status but has no Start or Stop button for this server.
+- If the connection drops, the site shows an outage page and retries. JournalDock never switches silently to the bundled database, because that would split the data.
 
-### Pindah antara bawaan dan server lain
+### Moving between the bundled database and another server
 
-1. Uji server tujuan.
-2. Hentikan situs dan cadangkan.
-3. Salin data, lalu cocokkan jumlah baris tiap tabel.
-4. Beralih. Data di tempat lama tidak dihapus.
+1. Test the target server.
+2. Stop the site and back up.
+3. Copy the data, then compare each table's row count.
+4. Switch. The data in the old place isn't deleted.
 
-### Cadangan dan rollback
+### Backup and rollback
 
-Keduanya tetap berlaku untuk server lain: database disalin lewat jaringan sebelum pembaruan, dan dikembalikan bila pembaruan gagal. Untuk database besar, ini lebih lama daripada database bawaan.
+Both also work with another server: the database is copied over the network before an update and put back if the update fails. For a large database, this takes longer than with the bundled one.
 
-Alat cadangan MySQL (`mysqldump`) tidak tersedia bila MySQL tidak diunduh. Cara mencadangkan tanpa alat itu diuji pada Fase 0.
+MySQL's backup tool (`mysqldump`) isn't available when MySQL wasn't downloaded. Backing up without it is tested in Phase 0.

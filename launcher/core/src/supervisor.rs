@@ -43,31 +43,35 @@ pub fn install(paths: &Paths, package: Option<&Path>, progress: &mut dyn FnMut(u
         port::ensure_free(config.database.port, "database")?;
     }
 
-    mysql::initialize(paths, &config, &secrets)
+    let result = mysql::initialize(paths, &config, &secrets);
+    mysql::release(paths);
+
+    result
 }
 
 /// Run everything until another program, Ctrl+C or the system asks it to stop.
 pub fn run(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     if !mysql::is_installed(paths) || !paths.database().exists() {
-        return fail("Database belum dipasang. Jalankan `journaldock --install` dulu.");
+        return fail("The database is not installed. Run `journaldock --install` first.");
     }
 
     create_folders(paths)?;
     let _lock = lock(paths)?;
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
     port::ensure_free(config.database.port, "database")?;
-    port::ensure_free(config.app.port, "aplikasi")?;
+    port::ensure_free(config.app.port, "application")?;
 
     #[cfg(windows)]
     crate::process::accept_ctrl_c();
     let stopping = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stopping);
     ctrlc::set_handler(move || signal.store(true, Ordering::SeqCst))
-        .map_err(|error| Error::Message(format!("Sinyal berhenti tidak dapat dipasang: {error}")))?;
+        .map_err(|error| Error::Message(format!("The stop signal cannot be handled: {error}")))?;
     listen(paths, Arc::clone(&stopping))?;
 
-    let database = mysql::start(paths, &config, &secrets)?;
-    let result = run_application(paths, &config, &secrets, &stopping, ready, database);
+    let result = mysql::start(paths, &config, &secrets)
+        .and_then(|database| run_application(paths, &config, &secrets, &stopping, ready, database));
+    mysql::release(paths);
     let _ = fs::remove_file(control_file(paths));
 
     result
@@ -86,12 +90,18 @@ fn run_application(
     let result = (|| {
         server::migrate(paths, config, secrets)?;
         programs.push(server::start(paths, config, secrets)?);
-        programs.push(server::start_worker(paths, config, secrets, "Antrean", "queue:work")?);
         programs.push(server::start_worker(
             paths,
             config,
             secrets,
-            "Penjadwal",
+            "The queue worker",
+            "queue:work",
+        )?);
+        programs.push(server::start_worker(
+            paths,
+            config,
+            secrets,
+            "The scheduler",
             "schedule:work",
         )?);
         ready(config);
@@ -100,7 +110,7 @@ fn run_application(
             for program in std::iter::once(&mut database).chain(&mut programs) {
                 if program.exited().is_some() {
                     return fail(format!(
-                        "{} berhenti tanpa diminta. Lihat folder {}.",
+                        "{} stopped unexpectedly. See the folder {}.",
                         program.name,
                         paths.logs().display()
                     ));
@@ -147,7 +157,7 @@ pub fn stop(paths: &Paths) -> Result<bool> {
         sleep(Duration::from_millis(100));
     }
 
-    fail("JournalDock belum berhenti setelah tiga menit.")
+    fail("JournalDock has not stopped after three minutes.")
 }
 
 fn create_folders(paths: &Paths) -> Result<()> {
@@ -160,7 +170,7 @@ fn create_folders(paths: &Paths) -> Result<()> {
         files.join("private"),
         files.join("published"),
     ] {
-        fs::create_dir_all(&folder).context(format!("{} tidak dapat dibuat", folder.display()))?;
+        fs::create_dir_all(&folder).context(format!("{} cannot be created", folder.display()))?;
     }
 
     Ok(())
@@ -173,11 +183,11 @@ fn lock(paths: &Paths) -> Result<File> {
         .write(true)
         .truncate(false)
         .open(paths.run().join("lock"))
-        .context("Folder data tidak dapat ditulis")?;
+        .context("The data folder cannot be written")?;
 
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(_) => fail("JournalDock dari folder ini sudah berjalan."),
+        Err(_) => fail("JournalDock is already running from this folder."),
     }
 }
 
@@ -186,11 +196,11 @@ fn control_file(paths: &Paths) -> std::path::PathBuf {
 }
 
 fn listen(paths: &Paths, stopping: Arc<AtomicBool>) -> Result<()> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("Saluran kendali tidak dapat dibuka")?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("The control channel cannot be opened")?;
     let control = Control {
         port: listener
             .local_addr()
-            .context("Saluran kendali tidak dapat dibuka")?
+            .context("The control channel cannot be opened")?
             .port(),
         token: config::token()?,
     };
@@ -221,21 +231,21 @@ fn answer(mut stream: TcpStream, token: &str, stopping: &AtomicBool) -> std::io:
 }
 
 fn ask(paths: &Paths, request: &str) -> Result<()> {
-    let text = fs::read_to_string(control_file(paths)).context("JournalDock tidak berjalan")?;
+    let text = fs::read_to_string(control_file(paths)).context("JournalDock is not running")?;
     let control: Control = serde_json::from_str(&text).map_err(|error| Error::Message(error.to_string()))?;
     let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, control.port).into(), Duration::from_secs(2))
-        .context("JournalDock tidak berjalan")?;
+        .context("JournalDock is not running")?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
 
-    writeln!(stream, "{} {request}", control.token).context("JournalDock tidak menjawab")?;
+    writeln!(stream, "{} {request}", control.token).context("JournalDock did not respond")?;
     let mut reply = String::new();
     BufReader::new(stream)
         .read_line(&mut reply)
-        .context("JournalDock tidak menjawab")?;
+        .context("JournalDock did not respond")?;
 
     if reply == "ok\n" {
         Ok(())
     } else {
-        fail("JournalDock tidak menjawab.")
+        fail("JournalDock did not respond.")
     }
 }

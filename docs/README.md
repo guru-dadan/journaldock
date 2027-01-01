@@ -1,39 +1,39 @@
-# Dokumentasi JournalDock
+# JournalDock documentation
 
-Folder ini memuat dokumentasi seluruh aplikasi. Urutan pengerjaannya ada di [ROADMAP.md](../ROADMAP.md).
+This folder documents the whole application. The order of work is in [ROADMAP.md](../ROADMAP.md), in Indonesian.
 
-## Rancangan sistem
+## System design
 
-Sebagian besar masih rancangan. Catatan di awal tiap halaman menyebutkan bagian yang sudah berjalan.
+Most of this is still a design. The note at the top of each page says which parts already work.
 
-- [Kebutuhan sistem](kebutuhan-sistem.md): Windows, macOS, Ubuntu, dan komputer lama
-- [Arsitektur](arsitektur.md): isi paket, teknologi, keputusan utama
-- [Panel dan CLI](panel-dan-cli.md): tombol, perintah, dan port
-- [Konfigurasi](konfigurasi.md): folder `data/config/`
-- [Database](database.md): MySQL bawaan atau di server lain
-- [Penyimpanan](penyimpanan.md): folder, NAS, S3, R2, GCS
-- [Cadangan dan pembaruan](cadangan-dan-pembaruan.md): termasuk rollback
-- [Keamanan](keamanan.md)
+- [System requirements](system-requirements.md): Windows, macOS, Ubuntu, and older computers
+- [Architecture](architecture.md): package contents, technology, main decisions
+- [Panel and CLI](panel-and-cli.md): buttons, commands, and ports
+- [Configuration](configuration.md): the `data/config/` folder
+- [Database](database.md): bundled MySQL or another server
+- [Storage](storage.md): folders, NAS, S3, R2, GCS
+- [Backup and updates](backup-and-updates.md): including rollback
+- [Security](security.md)
 
-## Panduan pengguna
+## User guides
 
-Ditulis bersama fiturnya, supaya isinya sesuai aplikasi yang sebenarnya.
+Each guide is written together with its feature, so that it matches the real application.
 
-| Panduan | Fase |
+| Guide | Phase |
 | --- | --- |
-| Memasang di Windows, macOS, dan Ubuntu | 1 |
-| Mengatasi masalah | 1 |
-| Memperbarui dan kembali ke versi lama | 2 |
-| Admin dan manajer jurnal | 3 |
-| Penulis | 4 |
-| Editor dan penelaah | 5 |
-| Menerbitkan artikel | 6 |
-| Memasang di server publik | 7 |
-| Pindah dari OJS | 9 |
+| Installing on Windows, macOS, and Ubuntu | 1 |
+| Troubleshooting | 1 |
+| Updating and going back to an older version | 2 |
+| Site administrators and journal managers | 3 |
+| Authors | 4 |
+| Editors and reviewers | 5 |
+| Publishing articles | 6 |
+| Installing on a public server | 7 |
+| Moving from OJS | 9 |
 
-## Panduan pengembang
+## Developer guides
 
-- [Menyiapkan lingkungan, membuat paket, dan tes](pengembangan.md)
-- [Keputusan 0001: MySQL portabel](adr/0001-mysql-portabel.md)
+- [Setup, packaging, and tests](development.md)
+- [Decision 0001: portable MySQL](adr/0001-portable-mysql.md)
 
-Panduan membuat rilis ditulis pada Fase 2.
+The release guide will be written in Phase 2.

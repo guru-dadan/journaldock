@@ -37,13 +37,13 @@ impl Process {
             .create(true)
             .append(true)
             .open(log)
-            .context(format!("{} tidak dapat dibuka", log.display()))?;
-        let errors = output.try_clone().context("Berkas log tidak dapat dibuka")?;
+            .context(format!("{} cannot be opened", log.display()))?;
+        let errors = output.try_clone().context("The log file cannot be opened")?;
         let child = command
             .stdout(output)
             .stderr(errors)
             .spawn()
-            .context(format!("{name} tidak dapat dijalankan"))?;
+            .context(format!("{name} cannot be started"))?;
 
         Ok(Self {
             name,

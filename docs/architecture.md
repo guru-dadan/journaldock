@@ -1,0 +1,70 @@
+# Architecture
+
+> The server, the launcher core, and a minimal CLI exist. The panel and updates are still a design.
+
+## Package contents
+
+```text
+JournalDock/
+├── JournalDock.exe      Panel and tray icon (Windows)
+├── journaldock          CLI command (.exe on Windows)
+├── app/                 JournalDock server, templates, assets, translations
+├── docs/                Documentation, readable offline
+├── licenses/            Component licenses
+├── mysql/               Not in the ZIP; appears once the bundled database is downloaded
+└── data/                Created on first use; never overwritten
+    ├── mysql/           Database
+    ├── files/           Default location for journal files
+    │   ├── private/     Manuscripts and review files; never public
+    │   └── published/   Published PDF and HTML
+    ├── config/          All settings; see configuration.md
+    ├── backups/
+    └── logs/
+```
+
+### Differences between systems
+
+| | Windows | macOS | Ubuntu Server |
+| --- | --- | --- | --- |
+| Package | ZIP | ZIP with `JournalDock.app`, one per processor type | `tar.gz` |
+| Interface | Panel and tray icon | Panel and menu bar icon | CLI |
+| Location of `data/` and `mysql/` | Inside the JournalDock folder | `~/Library/Application Support/JournalDock/` | Chosen during `--install` |
+| Start with the computer | Option in the panel | Option in the panel | systemd |
+
+On macOS, data is kept outside the application. Changing the contents of an `.app` breaks its signature, and macOS may run a downloaded application from a temporary, read-only location. Moving a journal on macOS therefore means moving the data folder or using a backup.
+
+## Technology
+
+| Part | Choice | Reason |
+| --- | --- | --- |
+| Framework | `laravel-rust` 0.7 | Compiles to a single program without a separate runtime |
+| Database | **MySQL 9.7 LTS, downloaded through the panel or CLI, or on another server** | Officially available without an installer; keeps the main package small |
+| Panel and CLI | Rust programs with a shared core | Manage processes, ports, downloads, and updates |
+| Dashboard | Inertia, React, TypeScript, Tailwind 4 | Built in advance; users don't need Node |
+| Public pages | The framework's server templates | Inertia SSR needs a running Node.js process |
+| Queue, cache, sessions | Stored in MySQL | No Redis needed |
+| Search | MySQL full-text | No Meilisearch needed |
+| Files | `data/files/`, or another folder, NAS, S3, R2, or GCS | Easy to start with, can grow later |
+| Operating systems | 64-bit Windows, macOS (Apple Silicon and Intel), and 64-bit Ubuntu Server | Panel on Windows and macOS, CLI on all |
+
+MySQL runs as a separate program and talks to JournalDock over the local network. Only developers need Rust, Node, and the build tools.
+
+### Design decisions
+
+1. **One installation, many journals.** All data that belongs to a journal carries a `journal_id`. Public addresses use `/j/{journal}`.
+2. **Roles belong to a user and a journal together.**
+3. **A submission's status is an explicit state machine in the database.** Workflows only handle reminders and deadlines.
+4. **Every editorial decision is recorded** in an append-only log.
+5. **Published articles are never overwritten.** A correction creates a new version.
+6. **No absolute paths are stored**, except a file location the user chose. The folder must keep working after it moves to another drive.
+7. **Updates and service control never happen from the website**, only from the panel or CLI.
+
+### Three ways to use it
+
+| Mode | Access | Use |
+| --- | --- | --- |
+| Local (default) | This computer only | Trying it out, training, personal use |
+| Network | Other computers on the LAN | An editorial office or a school |
+| Public | The internet, with a domain and HTTPS | Journals that really publish |
+
+Indexers and DOIs need **public mode**: a computer or server that is always on, at a fixed address. Portable packaging makes that easier to install but doesn't replace it.

@@ -48,17 +48,17 @@ pub struct Secrets {
 impl Config {
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config().join("journaldock.toml");
-        let text = fs::read_to_string(&file).context(format!("{} tidak dapat dibaca", file.display()))?;
+        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
 
         Self::parse(&text)
     }
 
     fn parse(text: &str) -> Result<Self> {
-        let config: Self =
-            toml::from_str(text).map_err(|error| Error::Message(format!("Isi journaldock.toml salah:\n{error}")))?;
+        let config: Self = toml::from_str(text)
+            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
 
         if config.app.port == config.database.port {
-            return fail("Port aplikasi dan port database di journaldock.toml tidak boleh sama.");
+            return fail("The application and database ports in journaldock.toml must be different.");
         }
 
         Ok(config)
@@ -72,12 +72,12 @@ impl Config {
         }
 
         let text = format!(
-            "# Pengaturan JournalDock. Jalankan ulang JournalDock setelah mengubah berkas ini.\n\n\
+            "# JournalDock settings. Restart JournalDock after changing this file.\n\n\
              [app]\n\
              port = {}\n\n\
              [database]\n\
              port = {}\n\
-             memory = \"low\"  # low, normal, atau high\n",
+             memory = \"low\"  # low, normal, or high\n",
             port::find_free(8080)?,
             port::find_free(33070)?,
         );
@@ -89,10 +89,10 @@ impl Config {
 impl Secrets {
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config().join("secrets.toml");
-        let text = fs::read_to_string(&file).context(format!("{} tidak dapat dibaca", file.display()))?;
+        let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
 
         // The parse error would quote the secret, so leave it out...
-        toml::from_str(&text).map_err(|_| Error::Message("Isi secrets.toml salah.".into()))
+        toml::from_str(&text).map_err(|_| Error::Message("secrets.toml has a mistake.".into()))
     }
 
     pub fn create(paths: &Paths) -> Result<()> {
@@ -114,7 +114,8 @@ impl Secrets {
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|error| Error::Message(format!("Angka acak tidak tersedia: {error}")))?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Error::Message(format!("Random numbers are not available: {error}")))?;
 
     Ok(bytes)
 }
@@ -136,7 +137,7 @@ pub(crate) fn write_new(file: &Path, text: &str) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
-    let context = || format!("{} tidak dapat ditulis", file.display());
+    let context = || format!("{} cannot be written", file.display());
     let mut handle = options.open(file).context(context())?;
     handle.write_all(text.as_bytes()).context(context())?;
     handle.sync_all().context(context())
@@ -148,7 +149,7 @@ mod tests {
 
     #[test]
     fn mistakes_name_the_line() {
-        let error = Config::parse("[app]\nport = \"delapan\"\n").unwrap_err().to_string();
+        let error = Config::parse("[app]\nport = \"eight\"\n").unwrap_err().to_string();
 
         assert!(error.contains("line 2"), "{error}");
     }

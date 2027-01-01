@@ -1,16 +1,19 @@
-# Panduan agen AI, hanya untuk lokal
+# AI agent instructions, local only
 /AGENTS.md
 /CLAUDE.md
 /CLAUDE.local.md
 /.agents/
 /.claude/
 
-# Paket dan data hasil menjalankan JournalDock
+# Third-party reference code (GPL), never commit it
+/ref/
+
+# Packages, and data from running JournalDock
 /dist/
 /data/
 /mysql/
 
-# Kerangka Laravel Rust
+# Laravel for Rust skeleton
 *.log
 .DS_Store
 .env

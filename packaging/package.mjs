@@ -9,7 +9,7 @@ const output = path.resolve(process.argv[2] ?? path.join(root, 'dist', 'JournalD
 const suffix = process.platform === 'win32' ? '.exe' : '';
 
 if (existsSync(output) && readdirSync(output).length > 0) {
-    console.error(`${output} tidak kosong. Pilih folder lain atau kosongkan dulu.`);
+    console.error(`${output} is not empty. Choose another folder or empty it first.`);
     process.exit(1);
 }
 
@@ -40,7 +40,7 @@ if (process.platform === 'linux') {
     ]) {
         const found = libraries.match(new RegExp(`^\\s*${file} \\(.*x86-64.*\\) => (.+)$`, 'm'))?.[1];
         if (!found) {
-            console.error(`${file} tidak ditemukan. Jalankan: sudo apt-get install ${owner}`);
+            console.error(`${file} was not found. Run: sudo apt-get install ${owner}`);
             process.exit(1);
         }
         cpSync(realpathSync(found), path.join(output, 'app', 'runtime', file));
@@ -63,7 +63,7 @@ function findRuntime() {
         .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 
     if (found.length === 0) {
-        console.error('Runtime Visual C++ tidak ditemukan. Pasang Visual Studio Build Tools.');
+        console.error('The Visual C++ runtime was not found. Install Visual Studio Build Tools.');
         process.exit(1);
     }
 

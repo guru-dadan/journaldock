@@ -10,7 +10,7 @@ pub fn is_free(port: u16) -> bool {
 pub fn find_free(preferred: u16) -> Result<u16> {
     match (preferred..=preferred.saturating_add(200)).find(|port| is_free(*port)) {
         Some(port) => Ok(port),
-        None => fail(format!("Tidak ada port kosong di sekitar {preferred}.")),
+        None => fail(format!("There is no free port near {preferred}.")),
     }
 }
 
@@ -20,12 +20,12 @@ pub fn ensure_free(port: u16, purpose: &str) -> Result<()> {
     }
 
     let advice = match find_free(port) {
-        Ok(free) => format!(" Port {free} kosong dan dapat dipakai."),
+        Ok(free) => format!(" Port {free} is free to use."),
         Err(_) => String::new(),
     };
 
     fail(format!(
-        "Port {port} untuk {purpose} sedang dipakai program lain.{advice}"
+        "Port {port} for the {purpose} is in use by another program.{advice}"
     ))
 }
 

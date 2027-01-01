@@ -15,7 +15,7 @@ pub struct Paths {
 impl Paths {
     /// Find the installation of the running program. `JOURNALDOCK_HOME` overrides where data is kept.
     pub fn discover() -> Result<Self> {
-        let executable = env::current_exe().context("Lokasi program tidak dapat dibaca")?;
+        let executable = env::current_exe().context("The program's location cannot be read")?;
         let folder = executable.parent().unwrap_or(Path::new(".")).to_path_buf();
         let home = match env::var_os("JOURNALDOCK_HOME") {
             Some(home) => PathBuf::from(home),

@@ -1,10 +1,34 @@
 # JournalDock
 
-Sistem pengelolaan jurnal ilmiah seperti Open Journal Systems, dikemas portabel seperti XAMPP untuk Windows, macOS, dan Ubuntu Server.
+A scholarly journal management system like Open Journal Systems, packaged to be portable like XAMPP: unzip, open, run. For Windows, macOS, and Ubuntu Server.
 
-**Status: pembuktian teknis (Fase 0).** Belum ada aplikasi yang dapat diunduh.
+**Status: technical proof (Phase 0).** The portable package installs and runs, but there are no journal features yet, and there is no download. You can build it from source and help us test it.
 
-- [Roadmap](ROADMAP.md)
-- [Dokumentasi](docs/README.md)
+## Try it
 
-Lisensi: [Apache 2.0](LICENSE)
+You need [Rust](https://rustup.rs) 1.99 or later and Node.js `^22.18`, `^24.11`, or `>=26`. [Setting up for development](docs/development.md) lists what else each system needs.
+
+```sh
+git clone https://github.com/guru-dadan/journaldock.git
+cd journaldock
+npm ci
+npm run build
+cargo build --release --workspace
+node packaging/package.mjs
+cd dist/JournalDock
+./journaldock --install
+./journaldock --start
+```
+
+`--install` downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. `--start` prints the address to open, which for now shows the framework's welcome page. Stop it with `./journaldock --stop`.
+
+Everything stays inside that folder, apart from Rust's and Node's own build files. To remove JournalDock, stop it and delete the folder.
+
+Found a problem? [Open an issue](https://github.com/guru-dadan/journaldock/issues) with your operating system, what you ran, and the files in `data/logs/`. Never attach `data/config/secrets.toml`.
+
+## Read more
+
+- [Documentation](docs/README.md)
+- [Roadmap](ROADMAP.md) (in Indonesian)
+
+License: [Apache 2.0](LICENSE)

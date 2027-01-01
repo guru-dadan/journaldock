@@ -1,0 +1,18 @@
+# Security
+
+> Mostly a design. The MySQL download check, the local-only database, and the random passwords already work.
+
+| Threat | Protection |
+| --- | --- |
+| A fake update, even if the GitHub account is taken over | The manifest is signed; the public key is built into the application, and the private key isn't stored on GitHub |
+| A damaged or replaced MySQL download | Its SHA-256 is fixed in the release; a file that doesn't match is refused |
+| A downgrade to an old, vulnerable version | Lower versions are refused, except through `--rollback` |
+| A compromised web administrator account | The site only shows that a new version exists; installing it is only possible from the panel or CLI |
+| Outside access to the bundled database | It listens on `127.0.0.1` only, with random passwords per installation and an application account with limited rights |
+| Secret keys being read | Access to `data/config` is restricted; secrets never go into logs |
+| Repeated sign-in attempts | Rate limiting and two-factor authentication |
+| Eavesdropping on a connection to MySQL on another server | TLS is required for connections to other computers |
+| Leaked cloud keys | Encrypted, never logged, and limited to one bucket |
+| Dangerous uploads | The type is checked from the contents, and files are stored outside the public folder |
+
+The private signing key must have an offline backup. If it is lost, existing installations can no longer receive automatic updates.

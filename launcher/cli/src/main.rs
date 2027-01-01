@@ -13,12 +13,12 @@ use journaldock_launcher::{Error, Result, server, supervisor};
 
 const HELP: &str = "JournalDock
 
-  --install [--mysql-file BERKAS]   Pasang database dan siapkan data
-  --start                           Jalankan di latar belakang
-  --stop                            Hentikan
-  --status                          Lihat status
-  --run                             Jalankan sampai Ctrl+C ditekan
-  --version                         Lihat versi";
+  --install [--mysql-file FILE]     Install the database and prepare the data
+  --start                           Start in the background
+  --stop                            Stop
+  --status                          Show the status
+  --run                             Run until Ctrl+C is pressed
+  --version                         Show the version";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             println!("{HELP}");
             Ok(())
         }
-        _ => Err(Error::Message(format!("Perintah tidak dikenal.\n\n{HELP}"))),
+        _ => Err(Error::Message(format!("Unknown command.\n\n{HELP}"))),
     };
 
     match result {
@@ -64,7 +64,7 @@ fn main() -> ExitCode {
 }
 
 fn install(package: Option<PathBuf>) -> Result<()> {
-    println!("Menyiapkan JournalDock...");
+    println!("Preparing JournalDock...");
     let visible = std::io::stdout().is_terminal();
     let mut shown = 0;
 
@@ -72,32 +72,32 @@ fn install(package: Option<PathBuf>) -> Result<()> {
         let percent = (done * 100).checked_div(total).unwrap_or(0);
         if visible && percent != shown {
             shown = percent;
-            print!("\rMengunduh MySQL: {percent}%");
+            print!("\rDownloading MySQL: {percent}%");
             let _ = std::io::stdout().flush();
         }
     })?;
 
-    println!(
-        "{}Selesai. Jalankan `journaldock --start`.",
-        if shown > 0 { "\n" } else { "" }
-    );
+    println!("{}Done. Run `journaldock --start`.", if shown > 0 { "\n" } else { "" });
     Ok(())
 }
 
 fn run() -> Result<()> {
     supervisor::run(&Paths::discover()?, |config| {
-        println!("JournalDock berjalan di {}", server::url(config))
+        println!("JournalDock is running at {}", server::url(config))
     })
 }
 
 fn start() -> Result<()> {
     let paths = Paths::discover()?;
     if supervisor::status(&paths)?.supervisor {
-        println!("JournalDock sudah berjalan di {}", server::url(&Config::load(&paths)?));
+        println!(
+            "JournalDock is already running at {}",
+            server::url(&Config::load(&paths)?)
+        );
         return Ok(());
     }
 
-    let io = |error: std::io::Error| Error::Message(format!("JournalDock tidak dapat dijalankan: {error}"));
+    let io = |error: std::io::Error| Error::Message(format!("JournalDock cannot be started: {error}"));
     fs::create_dir_all(paths.logs()).map_err(io)?;
     let log = paths.logs().join("journaldock.log");
     let output = File::create(&log).map_err(io)?;
@@ -115,7 +115,7 @@ fn start() -> Result<()> {
             ));
         }
         if supervisor::status(&paths)?.application {
-            println!("JournalDock berjalan di {}", server::url(&Config::load(&paths)?));
+            println!("JournalDock is running at {}", server::url(&Config::load(&paths)?));
             return Ok(());
         }
         sleep(Duration::from_millis(200));
@@ -127,9 +127,9 @@ fn stop() -> Result<()> {
     println!(
         "{}",
         if stopped {
-            "JournalDock dihentikan."
+            "JournalDock stopped."
         } else {
-            "JournalDock tidak berjalan."
+            "JournalDock is not running."
         }
     );
 
@@ -147,7 +147,7 @@ fn status() -> ExitCode {
     let Ok(status) = supervisor::status(&paths) else {
         return ExitCode::FAILURE;
     };
-    let word = |running| if running { "menyala" } else { "berhenti" };
+    let word = |running| if running { "running" } else { "stopped" };
     let port = |port: Option<u16>| port.map(|port| format!(" (port {port})")).unwrap_or_default();
     let config = Config::load(&paths);
     if let Err(error) = &config
@@ -160,14 +160,14 @@ fn status() -> ExitCode {
     let database = if status.database_installed {
         word(status.database)
     } else {
-        "belum dipasang"
+        "not installed"
     };
     println!(
-        "Database  : {database}{}",
+        "Database    : {database}{}",
         port(config.as_ref().map(|config| config.database.port))
     );
     println!(
-        "Aplikasi  : {}{}",
+        "Application : {}{}",
         word(status.application),
         port(config.as_ref().map(|config| config.app.port))
     );

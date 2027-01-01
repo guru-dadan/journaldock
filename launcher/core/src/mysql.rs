@@ -45,7 +45,7 @@ pub fn package() -> Result<Package> {
             "ff0efe8e5eb17d9f1b59efcac34bb6037c98244e32d61624d1b4eb20f9ea676c",
         )
     } else {
-        return fail("MySQL 9.7 tidak tersedia untuk komputer ini. Gunakan MySQL di server lain.");
+        return fail("MySQL 9.7 is not available for this computer.");
     };
 
     Ok(Package { file, sha256 })
@@ -63,7 +63,7 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, progress: &mut dyn Fn
 
     let package = package()?;
     let downloads = paths.data().join("downloads");
-    fs::create_dir_all(&downloads).context("Folder unduhan tidak dapat dibuat")?;
+    fs::create_dir_all(&downloads).context("The download folder cannot be created")?;
 
     let archive = match package_file {
         Some(file) => {
@@ -85,7 +85,7 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, progress: &mut dyn Fn
     download::extract(&archive, &unfinished, is_needed)?;
     #[cfg(any(windows, target_os = "linux"))]
     copy_runtime(paths, &unfinished)?;
-    fs::rename(&unfinished, paths.mysql()).context("Folder mysql tidak dapat dibuat")?;
+    fs::rename(&unfinished, paths.mysql()).context("The mysql folder cannot be created")?;
 
     if package_file.is_none() {
         let _ = fs::remove_file(archive);
@@ -101,9 +101,9 @@ fn copy_runtime(paths: &Paths, mysql: &Path) -> Result<()> {
 
     let target = mysql.join(if cfg!(windows) { "bin" } else { "lib/private" });
 
-    for file in fs::read_dir(&runtime).context(format!("{} tidak dapat dibaca", runtime.display()))? {
-        let file = file.context("Pustaka pendukung MySQL tidak dapat dibaca")?;
-        fs::copy(file.path(), target.join(file.file_name())).context("Pustaka pendukung MySQL tidak dapat disalin")?;
+    for file in fs::read_dir(&runtime).context(format!("{} cannot be read", runtime.display()))? {
+        let file = file.context("MySQL's support libraries cannot be read")?;
+        fs::copy(file.path(), target.join(file.file_name())).context("MySQL's support libraries cannot be copied")?;
     }
 
     Ok(())
@@ -136,14 +136,14 @@ pub fn initialize(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<(
 
     let log = paths.logs().join("mysql-setup.log");
     let mut setup = Process::start(
-        "Penyiapan MySQL",
+        "MySQL setup",
         server_command(paths, config, &unfinished)?.arg("--initialize-insecure"),
         &log,
     )?;
     setup.wait(START_LIMIT);
     if !setup.exited().is_some_and(|status| status.success()) {
         setup.kill();
-        return fail(format!("Database tidak dapat disiapkan. Lihat {}.", log.display()));
+        return fail(format!("The database cannot be prepared. See {}.", log.display()));
     }
 
     // MySQL runs this file before it accepts connections, so root is never reachable without a password...
@@ -171,7 +171,7 @@ pub fn initialize(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<(
     let _ = fs::remove_file(accounts);
     result?;
 
-    fs::rename(unfinished, paths.database()).context("Folder data MySQL tidak dapat dibuat")
+    fs::rename(unfinished, paths.database()).context("MySQL's data folder cannot be created")
 }
 
 pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Process> {
@@ -221,7 +221,7 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
     while Instant::now() < end {
         if server.exited().is_some() {
             return fail(format!(
-                "MySQL berhenti saat dinyalakan. Lihat folder {}.",
+                "MySQL stopped while starting. See the folder {}.",
                 paths.logs().display()
             ));
         }
@@ -232,7 +232,7 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
         sleep(Duration::from_millis(200));
     }
 
-    fail("MySQL tidak siap dalam waktu yang ditentukan.")
+    fail("MySQL was not ready in time.")
 }
 
 fn admin(paths: &Paths, config: &Config, user: &str, password: &str, action: &str) -> Result<bool> {
@@ -253,7 +253,7 @@ fn admin(paths: &Paths, config: &Config, user: &str, password: &str, action: &st
         .args(["--connect-timeout=5", action])
         .output();
     let _ = fs::remove_file(options);
-    let output = output.context("mysqladmin tidak dapat dijalankan")?;
+    let output = output.context("mysqladmin cannot be started")?;
 
     // `ping` succeeds even when the login is refused, and says so on stderr...
     Ok(output.status.success() && !String::from_utf8_lossy(&output.stderr).contains("Access denied"))
@@ -309,33 +309,118 @@ fn readable(_: &Paths, path: &Path) -> Result<PathBuf> {
 }
 
 /// The same location written so that MySQL can open it. On Windows, MySQL only understands the system's
-/// old character set, so a folder with other letters goes by the short name Windows keeps for it.
+/// old character set, so a folder with other letters is reached through a link with a plain name.
 #[cfg(windows)]
 fn readable(paths: &Paths, path: &Path) -> Result<PathBuf> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-
-    let is_ascii = |path: &Path| path.as_os_str().encode_wide().all(|unit| unit < 128);
-    if is_ascii(path) {
+    if path.to_str().is_some_and(str::is_ascii) {
         return Ok(path.to_path_buf());
     }
 
-    let long: Vec<u16> = paths.home.as_os_str().encode_wide().chain([0]).collect();
-    let mut buffer = [0_u16; 1024];
-    // SAFETY: the name ends in zero, and the length given is the buffer's own.
-    let length = unsafe { GetShortPathNameW(long.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
-    let short = PathBuf::from(std::ffi::OsString::from_wide(buffer.get(..length).unwrap_or_default()));
+    Ok(windows::link(&paths.home)?.join(path.strip_prefix(&paths.home).unwrap_or(path)))
+}
 
-    if length == 0 || !is_ascii(&short) {
-        return fail(format!(
-            "MySQL tidak dapat membaca huruf khusus pada {}. Pindahkan JournalDock ke folder yang namanya \
-             hanya memakai huruf A-Z dan angka, misalnya D:\\JournalDock.",
-            paths.home.display()
-        ));
+/// Remove what `readable` left outside the installation. MySQL must have stopped.
+pub fn release(paths: &Paths) {
+    #[cfg(windows)]
+    windows::unlink(&paths.home);
+    #[cfg(not(windows))]
+    let _ = paths;
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use sha2::{Digest, Sha256};
+
+    use crate::config::hex;
+    use crate::{Context, Result, fail};
+
+    /// A folder link that needs no administrator rights. It only points to `home` and holds no data.
+    pub fn link(home: &Path) -> Result<PathBuf> {
+        let link = location(home)?;
+        if leads_to(&link, home) {
+            return Ok(link);
+        }
+
+        // This removes an outdated link, never the folder it points to, and fails on a folder with contents...
+        let _ = fs::remove_dir(&link);
+        let parent = link.parent().unwrap_or(&link);
+        fs::create_dir_all(parent).context(format!("{} cannot be created", parent.display()))?;
+        let created = junction::create(home, &link);
+
+        // Other users of this computer can write here too, so trust the link only after following it...
+        if created.is_err() || !leads_to(&link, home) {
+            return fail(format!(
+                "MySQL cannot read the special letters in {}. Move JournalDock to a folder on a local drive \
+                 whose name only uses the letters A-Z, such as D:\\JournalDock.",
+                home.display()
+            ));
+        }
+
+        Ok(link)
     }
 
-    Ok(short.join(path.strip_prefix(&paths.home).unwrap_or(path)))
+    pub fn unlink(home: &Path) {
+        if let Ok(link) = location(home)
+            && leads_to(&link, home)
+        {
+            let _ = fs::remove_dir(&link);
+            // Only succeeds once no other installation has a link here...
+            let _ = link.parent().map(fs::remove_dir);
+        }
+    }
+
+    fn location(home: &Path) -> Result<PathBuf> {
+        let Some(shared) = std::env::var_os("ProgramData") else {
+            return fail("Windows did not say where its ProgramData folder is.");
+        };
+        let name = hex(&Sha256::digest(home.as_os_str().as_encoded_bytes())[..8]);
+
+        Ok(PathBuf::from(shared).join("JournalDock").join(name))
+    }
+
+    fn leads_to(link: &Path, home: &Path) -> bool {
+        matches!((fs::canonicalize(link), fs::canonicalize(home)), (Ok(link), Ok(home)) if link == home)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_folder_with_special_letters_gets_a_plain_link() {
+            let folder = tempfile::tempdir().unwrap();
+            let home = folder.path().join("Jurnal é 日本");
+            fs::create_dir(&home).unwrap();
+            fs::write(home.join("file"), "x").unwrap();
+
+            let path = link(&home).unwrap();
+            assert!(path.to_str().unwrap().is_ascii());
+            assert_eq!(fs::read_to_string(path.join("file")).unwrap(), "x");
+            assert_eq!(link(&home).unwrap(), path);
+
+            unlink(&home);
+            assert!(!path.exists());
+            assert!(home.join("file").exists());
+        }
+
+        #[test]
+        fn a_link_to_another_folder_is_replaced() {
+            let folder = tempfile::tempdir().unwrap();
+            let (home, other) = (folder.path().join("é"), folder.path().join("other"));
+            fs::create_dir(&home).unwrap();
+            fs::create_dir(&other).unwrap();
+            let path = location(&home).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            junction::create(&other, &path).unwrap();
+
+            assert!(leads_to(&link(&home).unwrap(), &home));
+            assert!(other.exists());
+            unlink(&home);
+        }
+    }
 }
 
 fn program(paths: &Paths, name: &str) -> PathBuf {
@@ -347,7 +432,7 @@ fn program(paths: &Paths, name: &str) -> PathBuf {
 
 fn remove_folder(folder: &Path) -> Result<()> {
     if folder.exists() {
-        fs::remove_dir_all(folder).context(format!("{} tidak dapat dibersihkan", folder.display()))?;
+        fs::remove_dir_all(folder).context(format!("{} cannot be cleared", folder.display()))?;
     }
 
     Ok(())

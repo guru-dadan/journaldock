@@ -17,22 +17,22 @@ pub fn migrate(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> 
     let output = command(paths, config, secrets)
         .args(["migrate", "--force"])
         .output()
-        .context("Server JournalDock tidak dapat dijalankan")?;
-    std::fs::write(&log, [output.stdout, output.stderr].concat()).context("Log migrasi tidak dapat ditulis")?;
+        .context("The JournalDock server cannot be started")?;
+    std::fs::write(&log, [output.stdout, output.stderr].concat()).context("The migration log cannot be written")?;
 
     if output.status.success() {
         return Ok(());
     }
 
     fail(format!(
-        "Tabel database tidak dapat disiapkan. Lihat {}.",
+        "The database tables cannot be prepared. See {}.",
         log.display()
     ))
 }
 
 pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Process> {
     let log = paths.logs().join("server.log");
-    let mut server = Process::start("Aplikasi", &mut command(paths, config, secrets), &log)?;
+    let mut server = Process::start("The application", &mut command(paths, config, secrets), &log)?;
     let end = Instant::now() + START_LIMIT;
 
     while Instant::now() < end && server.exited().is_none() {
@@ -43,7 +43,7 @@ pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Proces
     }
 
     server.kill();
-    fail(format!("Aplikasi tidak menyala. Lihat {}.", log.display()))
+    fail(format!("The application did not start. See {}.", log.display()))
 }
 
 pub fn start_worker(
@@ -68,7 +68,7 @@ pub fn stop(mut programs: Vec<Process>) {
     let end = Instant::now() + STOP_LIMIT;
     for program in &mut programs {
         if !program.wait(end.saturating_duration_since(Instant::now())) {
-            eprintln!("{} tidak menjawab dan dihentikan paksa.", program.name);
+            eprintln!("{} did not respond and was killed.", program.name);
             program.kill();
         }
     }

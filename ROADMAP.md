@@ -21,7 +21,7 @@ Setiap fitur yang melanggar salah satu janji ini ditolak atau dirancang ulang.
 
 ## Rancangan
 
-Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/kebutuhan-sistem.md), [arsitektur](docs/arsitektur.md), [panel dan CLI](docs/panel-dan-cli.md), [konfigurasi](docs/konfigurasi.md), [database](docs/database.md), [penyimpanan](docs/penyimpanan.md), [cadangan dan pembaruan](docs/cadangan-dan-pembaruan.md), serta [keamanan](docs/keamanan.md).
+Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/system-requirements.md), [arsitektur](docs/architecture.md), [panel dan CLI](docs/panel-and-cli.md), [konfigurasi](docs/configuration.md), [database](docs/database.md), [penyimpanan](docs/storage.md), [cadangan dan pembaruan](docs/backup-and-updates.md), serta [keamanan](docs/security.md).
 
 ## Risiko utama
 
@@ -36,7 +36,7 @@ Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/kebutuhan-sis
 | NAS atau cloud terputus | Batas waktu, pesan jelas, dan tugas latar yang diulang |
 | Data rusak saat komputer mati atau USB dicabut mendadak | InnoDB, penghentian yang benar, cadangan otomatis, uji matikan paksa |
 | macOS memblokir aplikasi yang tidak disahkan Apple, dan akun Apple Developer belum ada | Rilis awal tanpa pengesahan, dengan panduan membukanya lewat Pengaturan Sistem; akun dibuat bila pengguna Mac sudah ada |
-| MySQL 9.7 tidak berjalan di sistem lama yang masih didukung Rust | Di komputer lama, pakai MySQL di server lain; lihat [kebutuhan sistem](docs/kebutuhan-sistem.md) |
+| MySQL 9.7 tidak berjalan di sistem lama yang masih didukung Rust | Di komputer lama, pakai MySQL di server lain; lihat [kebutuhan sistem](docs/system-requirements.md) |
 | Belum ada Mac maupun penguji Mac | Tes otomatis dan tangkapan layar panel di GitHub Actions; paket macOS diberi label beta sampai dicoba orang di Mac sungguhan |
 | Tiga sistem dan dua jenis prosesor Mac memperbanyak pengujian | Satu inti bersama, tes otomatis di ketiga sistem sejak Fase 0 |
 | Oracle tidak lagi menyediakan tambalan keamanan MySQL terbaru untuk Mac Intel (terakhir 9.7.4) | Pakai 9.7.4 sementara, atau MySQL di server lain; tinjau dukungan Mac Intel sebelum 1.0 |
@@ -55,7 +55,7 @@ Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
 - [x] Tetapkan rilis MySQL 9.7 terbaru beserta SHA-256 untuk Windows, macOS, dan Linux
 - [ ] Inti bersama: unduh dan periksa MySQL, siapkan database, jalankan dan hentikan semua proses
 - [x] CLI minimal di atas inti itu: `--install`, `--start`, `--stop`, `--status`
-- [ ] Skrip yang menghasilkan paket Windows, macOS, dan Linux
+- [x] Skrip yang menghasilkan paket Windows, macOS, dan Linux
 - [ ] CI mengompilasi dan menjalankan tes di ketiga sistem
 - [ ] Pilih pustaka panel yang berjalan di Windows dan macOS, termasuk ikon tray dan menu bar
 - [x] Ukur pemakaian memori dan tetapkan pengaturan MySQL hemat memori
@@ -81,7 +81,7 @@ Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
 
 ## Fase 1: Panel, CLI, dan penyiapan
 
-- [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-dan-cli.md)
+- [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-and-cli.md)
 - [ ] Tombol Unduh database dengan kemajuan, lanjutkan, batal, dan pilih berkas
 - [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
@@ -201,6 +201,27 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 
 Penyimpanan WebDAV, panel untuk Linux desktop, pembayaran APC, plugin, tema per jurnal, pemeriksaan kemiripan, konversi DOCX ke JATS, dan fitur AI.
 
+### Jenis terbitan lain
+
+Tetap satu aplikasi. Tiap jenis dapat diaktifkan sendiri, dan yang tidak aktif tidak tampil di menu.
+
+1. **Pracetak**, acuan alurnya Open Preprint Systems (OPS). Moderasi tanpa telaah, tanpa volume dan nomor. Pracetak dapat diajukan ke jurnal tanpa mengunggah ulang.
+2. **Buku**, acuan alurnya Open Monograph Press (OMP). Bab, seri, katalog, ISBN, dan metadata ONIX. Isi lengkapnya dapat dikhususkan untuk anggota. Dikerjakan bila sudah ada penerbit yang membutuhkannya.
+
+Sampai 1.0 selesai, tidak ada tabel atau pengaturan untuk keduanya, termasuk keanggotaan di bawah. Yang dijaga hanya ini: akun, berkas, dan kontributor tidak bergantung pada volume dan nomor jurnal.
+
+### Keanggotaan pembaca
+
+Anggota login untuk membaca terbitan tertentu secara online. Dikerjakan sebelum atau bersama modul buku, dan berlaku juga untuk jurnal.
+
+- Akses diatur per terbitan: terbuka (bawaan), anggota, jaringan lembaga, atau terbuka otomatis pada tanggal tertentu.
+- Halaman utama, katalog, judul, dan abstrak selalu terbuka tanpa login.
+- Satu akun untuk semua peran, tetapi keanggotaan disimpan terpisah dari peran redaksi. Menjadi anggota tidak pernah memberi akses ke naskah atau telaah.
+- Izin diperiksa di server setiap kali isi dibuka.
+- Anggota disetujui satu per satu atau dimasukkan dari daftar, dengan masa berlaku.
+
+Tidak termasuk: peminjaman buku fisik, denda, dan DRM.
+
 ## Acuan
 
 **Open Journal Systems (OJS)** menjadi acuan fitur dan istilah. [Janeway](https://github.com/openlibhums/janeway) menjadi pembanding, terutama untuk alur editorial dan tampilan.
@@ -216,6 +237,8 @@ Yang ditiru adalah alur kerjanya, bukan kodenya. OJS berlisensi GPL-3.0 dan Jane
 | Sistem operasi minimum | Serendah yang dimungkinkan Rust dan MySQL |
 | Mac | Apple Silicon dan Intel, masuk 1.0 |
 | Penguji Mac dan akun Apple Developer | Belum ada; tidak menghalangi rilis |
+| Jenis terbitan | 1.0 khusus jurnal; pracetak lalu buku sesudahnya, dalam aplikasi yang sama |
+| Akses baca | Terbuka sebagai bawaan; login anggota diatur per terbitan, sesudah 1.0 |
 | Jurnal acuan | OJS, dengan data contoh resminya |
 | Keanggotaan Crossref dan DOI | Urusan tiap jurnal, bukan JournalDock |
 | Kunci penandatangan pembaruan | Dipegang pemilik proyek, dengan dua salinan di luar GitHub; dibuat pada Fase 2 |
