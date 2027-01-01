@@ -1,6 +1,6 @@
 # Configuration
 
-> What works now: `port` in `[app]`, and `port` and `memory` in `[database]`. The other settings are still a design and are rejected if you add them.
+> What works now: `port` in `[app]`, and everything in `[database]`. The other settings are still a design and are rejected if you add them.
 
 All installation settings are in `data/config/`. The folder is part of `data/`, so updates don't overwrite it and backups include it.
 
@@ -27,11 +27,12 @@ port = 33070                # for bundled
 memory = "low"              # low, normal, or high; for bundled
 
 # Used when source = "external"
-# host = "db.campus.example"
-# port = 3306
-# name = "journaldock"
-# user = "journaldock"
-# tls = true
+[database.server]
+host = "db.campus.example"
+port = 3306
+name = "journaldock"
+user = "journaldock"
+tls = true
 
 [storage]
 driver = "local"            # local or s3 (S3, R2, MinIO, GCS)
@@ -54,7 +55,7 @@ Database passwords and cloud keys are in `secrets.toml`, so `journaldock.toml` i
 - `journaldock --check-config` checks the files without running anything.
 - Mistakes are reported with the line number and how to fix them. JournalDock doesn't run with a wrong configuration and doesn't guess values.
 - Before the panel or CLI writes, the old file is kept as `journaldock.toml.old`. Your comments are preserved.
-- Changing `source` or `driver` in the file **doesn't move any data**. If the new place is empty while the old one has data, JournalDock stops and points to the move feature.
+- Changing `source` in the file **doesn't move any data**. JournalDock refuses to start with a place that the data was never moved to, and says how to [move it](database.md#moving-the-data).
 
 ## Settings that aren't here
 

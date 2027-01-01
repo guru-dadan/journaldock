@@ -11,8 +11,9 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::config::{self, Config, Secrets, hex};
+use crate::mysql::Place;
 use crate::paths::Paths;
-use crate::{Context, Error, Report, Result, Step, disk, download, fail, known, mysql, server, step};
+use crate::{Context, Error, Report, Result, Step, disk, download, external, fail, known, mysql, server, step};
 
 const FORMAT: u32 = 1;
 const CONTENTS: &str = "backup.json";
@@ -62,8 +63,11 @@ pub(crate) fn create(
     let folder = target.parent().filter(|folder| !folder.as_os_str().is_empty());
     let folder = folder.unwrap_or(Path::new("."));
     fs::create_dir_all(folder).context(format!("{} cannot be created", folder.display()))?;
-    let database = paths.database().join(mysql::DATABASE);
-    disk::ensure_room(folder, disk::size(&database)? + disk::size(&paths.files())?)?;
+    let database = match config.external() {
+        Some(_) => external::size(paths, &Place::current(paths, config, secrets))?,
+        None => disk::size(&paths.database().join(mysql::DATABASE))?,
+    };
+    disk::ensure_room(folder, database + disk::size(&paths.files())?)?;
 
     let mut name = target.as_os_str().to_owned();
     name.push(".part");
@@ -87,7 +91,7 @@ fn write(paths: &Paths, config: &Config, secrets: &Secrets, target: &Path, repor
 
     // The database goes first: a file that it mentions is already stored by then...
     step(report, Step::SavingDatabase)?;
-    mysql::dump(paths, config, secrets, |output| {
+    mysql::dump(paths, &Place::current(paths, config, secrets), |output| {
         writer.add(DATABASE, output, &mut |_| step(report, Step::SavingDatabase))
     })?;
 
@@ -291,16 +295,28 @@ fn destination(name: &str) -> Result<Option<PathBuf>> {
     }
 }
 
+/// Copy the database of a checked backup to another place.
+pub(crate) fn import(paths: &Paths, file: &Path, place: &Place, now: Step, report: &mut Report) -> Result<()> {
+    let mut archive = open(file)?;
+    let mut dump = archive.by_name(DATABASE).or_else(|_| damaged())?;
+
+    mysql::import(paths, place, |input| {
+        copy(&mut dump, input, &mut |_| step(report, now)).map(drop)
+    })
+}
+
 /// Prepare a checked backup next to the current data, then swap them. MySQL must have stopped.
-/// Until the swap, a failure leaves the current data as it was.
+/// Until the swap, a failure leaves the current data as it was. On another server the database has no
+/// room next to it, so there the backup `before` is put back.
 pub(crate) fn restore(
     paths: &Paths,
     config: &Config,
     secrets: &Secrets,
     file: &Path,
+    before: Option<&Path>,
     report: &mut Report,
 ) -> Result<()> {
-    let result = prepare(paths, config, secrets, file, report);
+    let result = prepare(paths, config, secrets, file, before, report);
     if result.is_err() {
         let _ = mysql::remove_folder(&new(paths));
     }
@@ -309,7 +325,14 @@ pub(crate) fn restore(
     swap(paths)
 }
 
-fn prepare(paths: &Paths, config: &Config, secrets: &Secrets, file: &Path, report: &mut Report) -> Result<()> {
+fn prepare(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    file: &Path,
+    before: Option<&Path>,
+    report: &mut Report,
+) -> Result<()> {
     let new = new(paths);
     let mut archive = open(file)?;
     let contents = contents(&mut archive)?;
@@ -355,29 +378,136 @@ fn prepare(paths: &Paths, config: &Config, secrets: &Secrets, file: &Path, repor
         ..secrets.clone()
     };
     config::write_new(&new.join("secrets.toml"), &secrets.to_text()?)?;
-    // Ports belong to this computer, everything else to the journal...
-    config::write_new(
-        &new.join(SETTINGS),
-        &config.with_ports_of_this_computer(&text(SETTINGS)?)?,
-    )?;
+    // Ports and the place of the database belong to this computer, everything else to the journal...
+    config::write_new(&new.join(SETTINGS), &config.for_this_computer(&text(SETTINGS)?)?)?;
 
     step(report, Step::RestoringDatabase)?;
+    if config.external().is_some() {
+        let Some(before) = before else {
+            return fail("The current data has no backup.");
+        };
+        return replace_database(paths, config, &secrets, file, before, report);
+    }
+
     let database = new.join("mysql");
     mysql::initialize_in(paths, config, &secrets, &database)?;
     let running = mysql::start_in(paths, config, &secrets, &database)?;
-    let result = (|| {
-        let mut dump = archive.by_name(DATABASE).or_else(|_| damaged())?;
-        mysql::import(paths, config, &secrets, |input| {
-            copy(&mut dump, input, &mut |_| step(report, Step::RestoringDatabase)).map(drop)
-        })?;
-        // An older backup must also work with this version, and it's better to find out now...
-        server::migrate(paths, config, &secrets)
-    })();
+    let result = import(
+        paths,
+        file,
+        &Place::bundled(config, &secrets),
+        Step::RestoringDatabase,
+        report,
+    )
+    // An older backup must also work with this version, and it's better to find out now...
+    .and_then(|()| server::migrate(paths, config, &secrets));
     mysql::stop(running, paths, config, &secrets);
     result?;
     step(report, Step::RestoringDatabase)?;
 
     config::write_new(&new.join("ready"), "")
+}
+
+/// Replace what is in the database on another server, or put the data from before back.
+fn replace_database(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    file: &Path,
+    before: &Path,
+    report: &mut Report,
+) -> Result<()> {
+    let place = Place::current(paths, config, secrets);
+    let name = before.file_name().unwrap_or_default().to_string_lossy();
+    config::write_new(&replacing(paths), &name)?;
+
+    let result = external::clear(paths, &place)
+        .and_then(|()| import(paths, file, &place, Step::RestoringDatabase, report))
+        .and_then(|()| server::migrate(paths, config, secrets));
+    if result.is_err() {
+        // When this fails too, the next start tries again...
+        let _ = put_back(paths, &place);
+        return result;
+    }
+
+    config::write_new(&new(paths).join("ready"), "")?;
+    let _ = fs::remove_file(replacing(paths));
+    Ok(())
+}
+
+/// Put back the database from before a restore that failed or was interrupted.
+fn put_back(paths: &Paths, place: &Place) -> Result<()> {
+    let name = fs::read_to_string(replacing(paths)).context("The interrupted restore cannot be undone")?;
+    let before = paths.backups().join(name);
+    if !before.exists() {
+        return known(
+            "An interrupted restore can only be undone with the file {}, which is missing.",
+            [before.display().to_string()],
+        );
+    }
+    external::clear(paths, place)?;
+    import(paths, &before, place, Step::RestoringDatabase, &mut |_| true)?;
+
+    fs::remove_file(replacing(paths)).context("The interrupted restore cannot be undone")
+}
+
+/// Use other settings and passwords from now on. Both change together, even after an interruption.
+pub(crate) fn switch(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> {
+    write_settings(paths, config, secrets)?;
+    config::write_new(&new(paths).join("ready"), "")?;
+
+    swap(paths)
+}
+
+fn write_settings(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> {
+    let new = new(paths);
+    fs::create_dir_all(&new).context(format!("{} cannot be created", new.display()))?;
+    let current = paths.config().join(SETTINGS);
+    let text = fs::read_to_string(&current).context(format!("{} cannot be read", current.display()))?;
+    config::write_new(&new.join("secrets.toml"), &secrets.to_text()?)?;
+
+    config::write_new(&new.join(SETTINGS), &config.for_this_computer(&text)?)
+}
+
+/// Fill a new bundled database from `file`, and use it from now on when `check` agrees.
+pub(crate) fn move_home(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    file: &Path,
+    check: impl FnOnce(&Place, &mut Report) -> Result<()>,
+    leave: impl FnOnce() -> Result<()>,
+    report: &mut Report,
+) -> Result<()> {
+    let new = new(paths);
+    let result = (|| {
+        fs::create_dir_all(&new).context(format!("{} cannot be created", new.display()))?;
+        step(report, Step::CopyingDatabase)?;
+        let database = new.join("mysql");
+        mysql::initialize_in(paths, config, secrets, &database)?;
+        let running = mysql::start_in(paths, config, secrets, &database)?;
+        let place = Place::bundled(config, secrets);
+        let result = import(paths, file, &place, Step::CopyingDatabase, report).and_then(|()| check(&place, report));
+        mysql::stop(running, paths, config, secrets);
+        result?;
+
+        write_settings(paths, config, secrets)?;
+        // The copy from before the data moved away is old, but it isn't ours to delete...
+        if paths.database().exists() {
+            let time = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+            let aside = paths.data().join(format!("mysql.old-{time}"));
+            rename(&paths.database(), &aside).context(format!("{} cannot be moved", paths.database().display()))?;
+        }
+        config::write_new(&new.join("ready"), "")
+    })();
+    if result.is_err() {
+        let _ = mysql::remove_folder(&new);
+    }
+    result?;
+    // From here on an interruption is completed, and nothing may go back to the old data...
+    let _ = leave();
+
+    swap(paths)
 }
 
 /// Finish or undo a restore that was interrupted, for example by a power failure.
@@ -386,7 +516,12 @@ pub(crate) fn recover(paths: &Paths) -> Result<()> {
     remove_files(&paths.run(), &[".sql", ".cnf"]);
 
     if new(paths).join("ready").exists() {
+        let _ = fs::remove_file(replacing(paths));
         return swap(paths);
+    }
+    if replacing(paths).exists() {
+        let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
+        put_back(paths, &Place::current(paths, &config, &secrets))?;
     }
 
     mysql::remove_folder(&new(paths))?;
@@ -441,6 +576,11 @@ fn swap(paths: &Paths) -> Result<()> {
         }
     }
 
+    // The bundled database holds the data again, unless the settings still name another server...
+    if Config::load(paths).is_ok_and(|config| config.external().is_none()) {
+        let _ = fs::remove_file(moved_file(paths));
+    }
+
     // Without this mark, the next start only cleans up what is left...
     fs::remove_file(new.join("ready")).context("The restore cannot be completed")?;
     let _ = mysql::remove_folder(&new);
@@ -466,6 +606,16 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 
 fn new(paths: &Paths) -> PathBuf {
     paths.data().join("restore.new")
+}
+
+/// Names the backup that undoes a restore on another server, as long as that restore is not complete.
+fn replacing(paths: &Paths) -> PathBuf {
+    paths.data().join("restore.undo")
+}
+
+/// Exists while the data is on another server, so that an old bundled database is never used by mistake.
+pub(crate) fn moved_file(paths: &Paths) -> PathBuf {
+    paths.config().join("moved-to-server")
 }
 
 fn old(paths: &Paths) -> PathBuf {

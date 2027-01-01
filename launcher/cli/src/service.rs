@@ -12,15 +12,24 @@ use journaldock_launcher::{Error, Result, supervisor};
 pub const SHOW_ADDRESS: &str = "--internal-show-address";
 
 /// Commands that stop or start JournalDock on the way.
-const STOPPING: [&str; 7] = [
+const STOPPING: [&str; 8] = [
     "--start",
     "--stop",
     "--quit",
     "--restart",
     "--set-port",
     "--set-db-port",
+    "--set-memory",
     "--restore",
 ];
+
+fn stops(command: &str, arguments: &[OsString]) -> bool {
+    let moves = arguments
+        .get(1)
+        .is_some_and(|action| action == "use-server" || action == "use-bundled");
+
+    STOPPING.contains(&command) || command == "--database" && moves
+}
 
 /// Handle a command that concerns the service. Returns nothing when it should run as usual.
 pub fn handle(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>> {
@@ -32,7 +41,7 @@ pub fn handle(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>>
     let service = Service::find().filter(|service| service.belongs_to(&paths));
 
     if !service::is_root() {
-        if command == "--remove-service" || service.is_some() && STOPPING.contains(&command) {
+        if command == "--remove-service" || service.is_some() && stops(command, arguments) {
             return Err(needs_sudo(&paths, arguments));
         }
         return Ok(None);
@@ -63,7 +72,7 @@ pub fn handle(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>>
             service::stop()?;
             start(&paths, &service.user).map(Some)
         }
-        (command, Some(service)) if STOPPING.contains(&command) => {
+        (command, Some(service)) if stops(command, arguments) => {
             while_stopped(&paths, &service.user, command, arguments).map(Some)
         }
         (_, Some(service)) => run_as(&paths, &service.user, arguments).map(Some),

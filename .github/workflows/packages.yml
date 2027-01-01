@@ -129,6 +129,10 @@ jobs:
                   MYSQL_PWD=$password "$DATA/mysql/bin/mysql" -h127.0.0.1 -P"$port" -uroot -e 'CREATE DATABASE journaldock_test'
                   DATABASE_URL="mysql://root:$password@127.0.0.1:$port/journaldock_test" cargo test -p journaldock-server
 
+            - name: Move the data to another server and back
+              if: runner.os == 'Linux'
+              run: bash .github/scripts/server.sh
+
             - name: Stop the package
               run: |
                   "$CLI" --stop

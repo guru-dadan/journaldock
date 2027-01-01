@@ -12,3 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 journaldock-launcher = { path = "../core" }
+rpassword = "7"

@@ -3,18 +3,132 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::config::{Config, Memory, Secrets, write_new};
+use crate::config::{Config, Memory, Secrets, Server, write_new};
 use crate::paths::Paths;
 use crate::process::{Process, background};
 use crate::{Context, Error, Report, Result, Step, download, fail, step};
 
 pub const DATABASE: &str = "journaldock";
+/// Says which installation uses a database on another server.
+pub(crate) const OWNER: &str = "journaldock_installation";
 
 const START_LIMIT: Duration = Duration::from_secs(120);
 const STOP_LIMIT: Duration = Duration::from_secs(120);
+
+/// A database, and how to log in to it.
+pub(crate) struct Place {
+    pub host: String,
+    pub port: u16,
+    pub name: String,
+    user: String,
+    password: String,
+    /// Whether an unencrypted connection is refused. Nothing is said about the bundled one.
+    tls: Option<bool>,
+    /// A certificate that the server's own must be signed with. Its name is checked then too.
+    authority: Option<PathBuf>,
+}
+
+impl Place {
+    pub fn bundled(config: &Config, secrets: &Secrets) -> Self {
+        Self {
+            host: "127.0.0.1".into(),
+            port: config.database.port,
+            name: DATABASE.into(),
+            user: DATABASE.into(),
+            password: secrets.database_password.clone(),
+            tls: None,
+            authority: None,
+        }
+    }
+
+    pub fn external(paths: &Paths, server: &Server, password: &str) -> Self {
+        let authority = paths.config().join("database-ca.pem");
+
+        Self {
+            host: server.host.clone(),
+            port: server.port,
+            name: server.name.clone(),
+            user: server.user.clone(),
+            password: password.into(),
+            tls: Some(server.tls),
+            authority: (server.tls && authority.exists()).then_some(authority),
+        }
+    }
+
+    /// The database that the settings name.
+    pub fn current(paths: &Paths, config: &Config, secrets: &Secrets) -> Self {
+        match config.external() {
+            Some(server) => Self::external(paths, server, secrets.server_password.as_deref().unwrap_or_default()),
+            None => Self::bundled(config, secrets),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        let host = match self.host.contains(':') {
+            true => format!("[{}]", self.host),
+            false => self.host.clone(),
+        };
+        let mut url = format!(
+            "mysql://{}:{}@{host}:{}/{}",
+            encoded(&self.user),
+            encoded(&self.password),
+            self.port,
+            self.name
+        );
+        match (&self.authority, self.tls) {
+            (Some(file), _) => {
+                url.push_str("?ssl-mode=verify_identity&ssl-ca=");
+                url.push_str(&encoded(&file.to_string_lossy()));
+            }
+            (None, Some(true)) => url.push_str("?ssl-mode=required"),
+            (None, _) => {}
+        }
+
+        url
+    }
+
+    fn options(&self, paths: &Paths) -> Result<String> {
+        let mut text = format!(
+            "[client]\nhost={}\nprotocol=tcp\nport={}\nuser={}\npassword={}\n",
+            quoted(&self.host),
+            self.port,
+            quoted(&self.user),
+            quoted(&self.password)
+        );
+        match (&self.authority, self.tls) {
+            (Some(file), _) => {
+                let file = readable(paths, file)?;
+                text.push_str(&format!(
+                    "ssl-mode=VERIFY_IDENTITY\nssl-ca={}\n",
+                    quoted(&file.to_string_lossy())
+                ));
+            }
+            (None, Some(true)) => text.push_str("ssl-mode=REQUIRED\n"),
+            (None, _) => {}
+        }
+
+        Ok(text)
+    }
+}
+
+/// Text for a URL, where only letters and digits mean themselves.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte.is_ascii_alphanumeric() {
+            true => char::from(byte).to_string(),
+            false => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// A value for MySQL's option files, where `#` and `\` mean something.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
 
 /// The official package for this system and its SHA-256.
 pub struct Package {
@@ -237,7 +351,12 @@ pub fn stop(mut server: Process, paths: &Paths, config: &Config, secrets: &Secre
         return;
     }
 
-    let _ = admin(paths, config, "root", &secrets.database_root_password, "shutdown");
+    let root = Place {
+        user: "root".into(),
+        password: secrets.database_root_password.clone(),
+        ..Place::bundled(config, secrets)
+    };
+    let _ = admin(paths, &root, "shutdown");
     if !server.wait(STOP_LIMIT) {
         server.kill();
     }
@@ -267,7 +386,7 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
             ));
         }
 
-        if answers(config.database.port) && admin(paths, config, DATABASE, &secrets.database_password, "ping")? {
+        if answers(config.database.port) && admin(paths, &Place::bundled(config, secrets), "ping")? {
             return Ok(());
         }
         sleep(Duration::from_millis(200));
@@ -276,8 +395,8 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
     fail("MySQL was not ready in time.")
 }
 
-fn admin(paths: &Paths, config: &Config, user: &str, password: &str, action: &str) -> Result<bool> {
-    let (mut command, _login) = client(paths, config, "mysqladmin", user, password)?;
+pub(crate) fn admin(paths: &Paths, place: &Place, action: &str) -> Result<bool> {
+    let (mut command, _login) = client(paths, place, "mysqladmin")?;
     let output = command
         .args(["--connect-timeout=5", action])
         .output()
@@ -296,16 +415,13 @@ impl Drop for Login {
     }
 }
 
-fn client(paths: &Paths, config: &Config, name: &str, user: &str, password: &str) -> Result<(Command, Login)> {
+fn client(paths: &Paths, place: &Place, name: &str) -> Result<(Command, Login)> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+
     // A password on the command line would be visible to other programs...
-    let login = Login(paths.run().join(format!("{name}-{}.cnf", std::process::id())));
-    write_new(
-        &login.0,
-        &format!(
-            "[client]\nhost=127.0.0.1\nprotocol=tcp\nport={}\nuser={user}\npassword={password}\n",
-            config.database.port
-        ),
-    )?;
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let login = Login(paths.run().join(format!("{name}-{}-{number}.cnf", std::process::id())));
+    write_new(&login.0, &place.options(paths)?)?;
 
     let mut argument = std::ffi::OsString::from("--defaults-file=");
     argument.push(readable(paths, &login.0)?);
@@ -316,14 +432,10 @@ fn client(paths: &Paths, config: &Config, name: &str, user: &str, password: &str
 }
 
 /// Pass the whole database as SQL to `read`, as it was at one moment, while the site keeps running.
-pub(crate) fn dump(
-    paths: &Paths,
-    config: &Config,
-    secrets: &Secrets,
-    read: impl FnOnce(&mut dyn Read) -> Result<()>,
-) -> Result<()> {
-    let (mut command, _login) = client(paths, config, "mysqldump", DATABASE, &secrets.database_password)?;
-    command.args([
+pub(crate) fn dump(paths: &Paths, place: &Place, read: impl FnOnce(&mut dyn Read) -> Result<()>) -> Result<()> {
+    let (mut command, _login) = client(paths, place, "mysqldump")?;
+    // Who uses a server says nothing about the journal...
+    command.arg(format!("--ignore-table={}.{OWNER}", place.name)).args([
         "--single-transaction",
         "--quick",
         "--routines",
@@ -332,7 +444,7 @@ pub(crate) fn dump(
         "--no-tablespaces",
         "--set-gtid-purged=OFF",
         "--default-character-set=utf8mb4",
-        DATABASE,
+        &place.name,
     ]);
 
     exchange(
@@ -345,28 +457,54 @@ pub(crate) fn dump(
 }
 
 /// Run the SQL that `write` produces, with the rights of the application only.
-pub(crate) fn import(
-    paths: &Paths,
-    config: &Config,
-    secrets: &Secrets,
-    write: impl FnOnce(&mut dyn Write) -> Result<()>,
-) -> Result<()> {
-    let (mut command, _login) = client(paths, config, "mysql", DATABASE, &secrets.database_password)?;
+pub(crate) fn import(paths: &Paths, place: &Place, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let (mut command, _login) = client(paths, place, "mysql")?;
     // A backup must not be able to run programs through the client...
     command.stdin(Stdio::piped()).args([
         "--binary-mode",
         "--skip-system-command",
         "--default-character-set=utf8mb4",
-        DATABASE,
+        &place.name,
     ]);
 
     exchange(
         paths,
         command,
         "restore.log",
-        "The database cannot be restored",
+        "The database cannot be filled",
         |input, _| input.map_or(Ok(()), |mut input| write(&mut input)),
     )
+}
+
+/// What MySQL answers, or its error number and message.
+pub(crate) type Answer = std::result::Result<Vec<Vec<String>>, (u32, String)>;
+
+/// Run SQL that returns a few plain values.
+pub(crate) fn query(paths: &Paths, place: &Place, sql: &str) -> Result<Answer> {
+    let (mut command, _login) = client(paths, place, "mysql")?;
+    let output = command
+        .args(["--connect-timeout=10", "--batch", "--skip-column-names"])
+        .args(["--default-character-set=utf8mb4", "--execute", sql, &place.name])
+        .stdin(Stdio::null())
+        .output()
+        .context("mysql cannot be started")?;
+    if output.status.success() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        return Ok(Ok(text
+            .lines()
+            .map(|line| line.split('\t').map(str::to_owned).collect())
+            .collect()));
+    }
+
+    // An error looks like "ERROR 1045 (28000): Access denied for user..."
+    let text = String::from_utf8_lossy(&output.stderr);
+    let text = text
+        .lines()
+        .find(|line| line.starts_with("ERROR"))
+        .unwrap_or(text.trim());
+    let number = text.split_whitespace().nth(1).and_then(|number| number.parse().ok());
+
+    Ok(Err((number.unwrap_or(0), text.to_owned())))
 }
 
 fn exchange(
@@ -607,5 +745,24 @@ mod tests {
         ] {
             assert!(!is_needed(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn any_password_reaches_the_server_unchanged() {
+        let place = Place {
+            host: "2001:db8::1".into(),
+            port: 3306,
+            name: "journal".into(),
+            user: "me@db".into(),
+            password: "a#b\\n\"c' %/é".into(),
+            tls: Some(true),
+            authority: None,
+        };
+
+        assert_eq!(
+            place.url(),
+            "mysql://me%40db:a%23b%5Cn%22c%27%20%25%2F%C3%A9@[2001:db8::1]:3306/journal?ssl-mode=required"
+        );
+        assert_eq!(quoted(&place.password), "\"a#b\\\\n\\\"c' %/é\"");
     }
 }

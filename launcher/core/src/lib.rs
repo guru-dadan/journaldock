@@ -5,7 +5,9 @@ pub mod config;
 pub mod control;
 pub mod disk;
 pub mod download;
+pub mod external;
 pub mod language;
+pub mod moving;
 pub mod mysql;
 pub mod paths;
 pub mod port;
@@ -65,7 +67,7 @@ impl std::fmt::Display for Notice {
     }
 }
 
-/// What an installation, backup, or restore is doing now.
+/// What an installation, backup, restore, or move is doing now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Downloading { done: u64, total: u64 },
@@ -77,6 +79,9 @@ pub enum Step {
     CheckingBackup { done: u64, total: u64 },
     RestoringDatabase,
     RestoringFiles { done: u64, total: u64 },
+    TestingServer,
+    CopyingDatabase,
+    Comparing,
 }
 
 impl Step {
@@ -105,6 +110,9 @@ impl std::fmt::Display for Step {
             Self::CheckingBackup { .. } => "Checking the backup...",
             Self::RestoringDatabase => "Restoring the database...",
             Self::RestoringFiles { .. } => "Restoring the files...",
+            Self::TestingServer => "Testing the server...",
+            Self::CopyingDatabase => "Copying the database...",
+            Self::Comparing => "Comparing both databases...",
         })
     }
 }

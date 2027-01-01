@@ -33,7 +33,7 @@ async fn chosen(request: &Request) -> laravel::Result<Option<Locale>> {
 }
 
 /// The first supported language in `Accept-Language`, which browsers sort by preference.
-fn from_browser(request: &Request) -> Option<Locale> {
+pub fn from_browser(request: &Request) -> Option<Locale> {
     request
         .headers()
         .get("accept-language")?

@@ -36,7 +36,7 @@ Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/system-requir
 | NAS atau cloud terputus | Batas waktu, pesan jelas, dan tugas latar yang diulang |
 | Data rusak saat komputer mati atau USB dicabut mendadak | InnoDB, penghentian yang benar, cadangan otomatis, uji matikan paksa |
 | macOS memblokir aplikasi yang tidak disahkan Apple, dan akun Apple Developer belum ada | Rilis awal tanpa pengesahan, dengan panduan membukanya lewat Pengaturan Sistem; akun dibuat bila pengguna Mac sudah ada |
-| MySQL 9.7 tidak berjalan di sistem lama yang masih didukung Rust | Di komputer lama, pakai MySQL di server lain; lihat [kebutuhan sistem](docs/system-requirements.md) |
+| MySQL 9.7 tidak berjalan di sistem lama yang masih didukung Rust | Untuk sementara tidak didukung: MySQL di server lain pun memakai alat resmi MySQL 9.7. Ganti alat itu dengan pustaka Rust bila banyak yang membutuhkan; lihat [kebutuhan sistem](docs/system-requirements.md) |
 | Belum ada Mac maupun penguji Mac | Tes otomatis dan tangkapan layar panel di GitHub Actions; paket macOS diberi label beta sampai dicoba orang di Mac sungguhan |
 | Tiga sistem dan dua jenis prosesor Mac memperbanyak pengujian | Satu inti bersama, tes otomatis di ketiga sistem sejak Fase 0 |
 | Oracle tidak lagi menyediakan tambalan keamanan MySQL terbaru untuk Mac Intel (terakhir 9.7.4) | Pakai 9.7.4 sementara, atau MySQL di server lain; tinjau dukungan Mac Intel sebelum 1.0 |
@@ -84,13 +84,14 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-and-cli.md)
 - [x] Sekali klik **Jalankan** seperti Laragon: unduh MySQL bila belum ada, siapkan database, nyalakan semuanya, lalu buka browser. Kemajuan terlihat, dapat dibatalkan dan dilanjutkan, dan berkas MySQL dapat dipilih sendiri
 - [x] Installer Windows: pilih folder, pintasan, dan uninstaller yang bertanya sebelum menyentuh data. Isinya sama dengan ZIP, tanpa MySQL
-- [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
-- [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
+- [x] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
+- [x] Pakai MySQL di server lain: uji koneksi dan pemindahan data, pergi dan kembali
 - [x] Periksa bentrokan port dan ganti port dari panel maupun CLI
 - [x] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
 - [x] Layanan systemd di Linux lewat `sudo ./journaldock --install`
 - [x] Perintah `--restart` dan `--check-config`
-- [ ] Perintah `--database` dan `--storage`, bersama fiturnya
+- [x] Perintah `--database` dan `--set-memory`
+- [ ] Perintah `--storage`, bersama fiturnya di Fase 4
 - [ ] Panel untuk Linux desktop dengan nama `journaldock-gui`, sesudah layanan systemd: paket yang sama dengan server, entri di menu aplikasi, ikon tray bila desktopnya mendukung, dan uji tampilan di CI. Distro lain menyusul setelah ada pengujinya
 - [x] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
 - [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
@@ -102,7 +103,7 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 
 ## Fase 2: Pembaruan dan rilis otomatis
 
-- [ ] CI: format, Clippy, tes dengan MySQL 9.7, pemeriksaan frontend
+- [x] CI: format, Clippy, tes dengan MySQL 9.7, pemeriksaan frontend
 - [ ] Workflow rilis percobaan lewat tag (pra-rilis, tanpa manifest): paket keempat sistem, SHA-256, dan bukti asal build. Sudah ditulis di `release.yml`; centang setelah rilis pertama berhasil
 - [ ] Rilis penuh lewat tag, dengan manifest bertanda tangan
 - [ ] Paket macOS dengan tanda tangan ad-hoc; pengesahan Apple menyusul bila akunnya ada

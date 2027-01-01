@@ -7,10 +7,10 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use journaldock_launcher::config::{Config, Secrets};
+use journaldock_launcher::config::{Config, Memory, Secrets, Server};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::process::INTERRUPT_ARGUMENT;
-use journaldock_launcher::{Error, Result, Step, server, supervisor};
+use journaldock_launcher::{Error, Result, Step, moving, server, supervisor};
 
 const HELP: &str = "JournalDock
 
@@ -23,11 +23,19 @@ const HELP: &str = "JournalDock
   --check-config                    Check the configuration files
   --set-port PORT                   Change the port of the application
   --set-db-port PORT                Change the port of the database
+  --set-memory low|normal|high      Change how much memory the database uses
+  --database                        Show where the data is
+  --database test SERVER            Check whether JournalDock can use MySQL on another server
+  --database use-server SERVER      Move the data to that server
+  --database use-bundled            Move the data back to the database of JournalDock itself
   --backup [FILE]                   Save the database, files, and settings in one ZIP file
   --restore FILE [--yes]            Replace all data with a backup
   --reset-password EMAIL            Show a link for choosing a new password
   --run                             Run until Ctrl+C is pressed
-  --version                         Show the version";
+  --version                         Show the version
+
+SERVER is --host HOST [--port PORT] [--name DATABASE] [--user USER] [--without-tls].
+The password is asked for, or read from the standard input.";
 
 #[cfg(target_os = "linux")]
 const SERVICE_HELP: &str = "
@@ -76,8 +84,13 @@ fn main() -> ExitCode {
         ("--quit", 1) => Paths::discover().and_then(|paths| supervisor::quit(&paths)),
         ("--status", 1) => return status(),
         ("--run", 1) => run(),
-        ("--set-port", 2) => port(&arguments[1]).and_then(|port| set_ports(Some(port), None)),
-        ("--set-db-port", 2) => port(&arguments[1]).and_then(|port| set_ports(None, Some(port))),
+        ("--set-port", 2) => port(&arguments[1]).and_then(|port| change_settings(Some(port), None, None)),
+        ("--set-db-port", 2) => port(&arguments[1]).and_then(|port| change_settings(None, Some(port), None)),
+        ("--set-memory", 2) => match arguments[1].to_str().and_then(Memory::from_name) {
+            Some(memory) => change_settings(None, None, Some(memory)),
+            None => Err(Error::Message("Choose low, normal, or high.".into())),
+        },
+        ("--database", _) => database(&arguments[1..]),
         ("--backup", 1) => back_up(None),
         ("--backup", 2) => back_up(Some(Path::new(&arguments[1]))),
         ("--restore", 2) => restore(Path::new(&arguments[1]), false),
@@ -251,13 +264,110 @@ fn port(text: &OsString) -> Result<u16> {
         .ok_or_else(|| Error::Message("A port is a number from 1 to 65535.".into()))
 }
 
-fn set_ports(app: Option<u16>, database: Option<u16>) -> Result<()> {
-    let config = supervisor::set_ports(&Paths::discover()?, app, database)?;
+fn change_settings(app: Option<u16>, database: Option<u16>, memory: Option<Memory>) -> Result<()> {
+    let config = supervisor::change_settings(&Paths::discover()?, app, database, memory)?;
     println!(
-        "The application uses port {} and the database port {}.",
-        config.app.port, config.database.port
+        "The application uses port {} and the database port {}. Its memory use is {}.",
+        config.app.port,
+        config.database.port,
+        config.database.memory.name()
     );
     Ok(())
+}
+
+fn database(arguments: &[OsString]) -> Result<()> {
+    let paths = Paths::discover()?;
+    let words: Vec<_> = arguments.iter().map(|argument| argument.to_string_lossy()).collect();
+    let words: Vec<_> = words.iter().map(AsRef::as_ref).collect();
+
+    match words.as_slice() {
+        [] => {
+            let config = Config::load(&paths)?;
+            match config.external() {
+                Some(server) => println!("The data is in the database {} on {}.", server.name, place(server)),
+                None => println!("The data is in the database of JournalDock itself, on this computer."),
+            }
+            Ok(())
+        }
+        ["test", options @ ..] => {
+            let server = parse_server(options)?;
+            let found = moving::test_server(&paths, &server, &password()?, &mut progress())?;
+            println!("JournalDock can use this server, which has MySQL {}.", found.version);
+            if found.untested {
+                println!("This version is newer than the ones JournalDock was tested with.");
+            }
+            Ok(())
+        }
+        ["use-server", options @ ..] => {
+            let server = parse_server(options)?;
+            let saved = moving::use_server(&paths, &server, &password()?, &mut progress())?;
+            println!(
+                "JournalDock now uses the database {} on {}.",
+                server.name,
+                place(&server)
+            );
+            if let Some(saved) = saved {
+                println!("A backup from before the move is in {}", saved.display());
+            }
+            Ok(())
+        }
+        ["use-bundled"] => {
+            let saved = moving::use_bundled(&paths, &mut progress())?;
+            println!("JournalDock now uses its own database. The server still has its copy of the data.");
+            println!("A backup from before the move is in {}", saved.display());
+            Ok(())
+        }
+        _ => Err(Error::Message(format!("Unknown command.\n\n{HELP}"))),
+    }
+}
+
+fn place(server: &Server) -> String {
+    format!("{} (port {})", server.host, server.port)
+}
+
+fn parse_server(options: &[&str]) -> Result<Server> {
+    let mut server = Server {
+        host: String::new(),
+        port: 3306,
+        name: "journaldock".into(),
+        user: "journaldock".into(),
+        tls: true,
+    };
+
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        if *option == "--without-tls" {
+            eprintln!("Without TLS, others on the network may be able to read the data.");
+            server.tls = false;
+            continue;
+        }
+        let Some(value) = options.next().map(|value| value.to_string()) else {
+            return Err(Error::Message(format!("{option} needs a value.")));
+        };
+        match *option {
+            "--host" => server.host = value,
+            "--port" => server.port = port(&value.into())?,
+            "--name" => server.name = value,
+            "--user" => server.user = value,
+            _ => return Err(Error::Message(format!("Unknown option {option}."))),
+        }
+    }
+
+    server.checked()
+}
+
+/// Ask for a password without showing it. An argument would be visible to other programs.
+fn password() -> Result<String> {
+    let result = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password("Password of the database user: ")
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map(|_| line.trim_end_matches(['\r', '\n']).to_owned())
+    };
+
+    result.map_err(|error| Error::Message(error.to_string()))
 }
 
 fn stop() -> Result<()> {
@@ -295,14 +405,21 @@ fn status() -> ExitCode {
     }
     let config = config.ok();
 
-    let database = if status.database_installed {
+    let external = config.as_ref().is_some_and(|config| config.external().is_some());
+    let database = if external && status.supervisor && !status.database {
+        "no answer"
+    } else if status.database_installed {
         word(status.database)
     } else {
         "not installed"
     };
+    let server = config.as_ref().and_then(|config| config.external());
     println!(
         "Database    : {database}{}",
-        port(config.as_ref().map(|config| config.database.port))
+        match server {
+            Some(server) => format!(" (on {}, port {})", server.host, server.port),
+            None => port(config.as_ref().map(|config| config.database.port)),
+        }
     );
     println!(
         "Application : {}{}",

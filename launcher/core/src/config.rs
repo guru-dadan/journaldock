@@ -6,27 +6,97 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Paths;
-use crate::{Context, Error, Result, known, port};
+use crate::{Context, Error, Result, fail, known, port};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub app: App,
     pub database: Database,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
     pub port: u16,
     #[serde(default)]
     pub memory: Memory,
+    #[serde(default)]
+    pub source: Source,
+    /// The MySQL server that `source = "external"` uses.
+    pub server: Option<Server>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// MySQL that JournalDock downloads and runs itself.
+    #[default]
+    Bundled,
+    /// A server that someone else runs, and that JournalDock never starts or stops.
+    External,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default = "default_name")]
+    pub name: String,
+    #[serde(default = "default_name")]
+    pub user: String,
+    #[serde(default = "default_tls")]
+    pub tls: bool,
+}
+
+fn default_port() -> u16 {
+    3306
+}
+
+fn default_name() -> String {
+    "journaldock".into()
+}
+
+fn default_tls() -> bool {
+    true
+}
+
+impl Server {
+    pub fn checked(self) -> Result<Self> {
+        // These end up in addresses, option files, and SQL...
+        let plain = |text: &str, others: &str| {
+            !text.is_empty()
+                && text.len() <= 255
+                && text
+                    .chars()
+                    .all(|letter| letter.is_ascii_alphanumeric() || others.contains(letter))
+        };
+        if !plain(&self.host, ".-:") {
+            return known(
+                "Fill in the address of the server, such as db.example.org, without the port.",
+                [],
+            );
+        }
+        if self.port == 0 {
+            return known("A port is a number from 1 to 65535.", []);
+        }
+        if !plain(&self.name, "_-") || !plain(&self.user, "_-.@") {
+            return known(
+                "The names of the database and its user can only contain the letters A-Z, numbers, and a few signs.",
+                [],
+            );
+        }
+
+        Ok(self)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -38,11 +108,33 @@ pub enum Memory {
     High,
 }
 
+impl Memory {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Normal, Self::High];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|memory| memory.name() == name)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Secrets {
     pub app_key: String,
     pub database_password: String,
     pub database_root_password: String,
+    /// The password for MySQL on another server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_password: Option<String>,
+    /// Tells this installation apart from others that could use the same server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
 }
 
 impl Config {
@@ -60,7 +152,21 @@ impl Config {
         config.checked()
     }
 
-    fn checked(self) -> Result<Self> {
+    /// The server in use, unless that is the bundled one.
+    pub fn external(&self) -> Option<&Server> {
+        self.database
+            .server
+            .as_ref()
+            .filter(|_| self.database.source == Source::External)
+    }
+
+    fn checked(mut self) -> Result<Self> {
+        self.database.server = self.database.server.map(Server::checked).transpose()?;
+        if self.database.source == Source::External && self.database.server.is_none() {
+            return fail(
+                "journaldock.toml has a mistake: source = \"external\" needs the settings in [database.server].",
+            );
+        }
         if self.app.port == 0 || self.database.port == 0 {
             return known("A port is a number from 1 to 65535.", []);
         }
@@ -71,19 +177,39 @@ impl Config {
         Ok(self)
     }
 
-    pub fn with_ports(&self, app: Option<u16>, database: Option<u16>) -> Result<Self> {
+    /// Change what is given, and keep the rest.
+    pub fn with(&self, app: Option<u16>, database: Option<u16>, memory: Option<Memory>) -> Result<Self> {
         let mut config = self.clone();
+        config.database.memory = memory.unwrap_or(config.database.memory);
         config.app.port = app.unwrap_or(config.app.port);
         config.database.port = database.unwrap_or(config.database.port);
 
         config.checked()
     }
 
-    /// Write both ports, keeping the comments and everything else in the file.
-    pub(crate) fn save_ports(&self, paths: &Paths) -> Result<()> {
+    /// Use MySQL on another server from now on.
+    pub(crate) fn with_server(&self, server: &Server) -> Self {
+        let mut config = self.clone();
+        config.database.source = Source::External;
+        config.database.server = Some(server.clone());
+
+        config
+    }
+
+    /// Use the bundled MySQL from now on. The settings of the other server stay, for a later move.
+    pub(crate) fn with_bundled(&self) -> Self {
+        let mut config = self.clone();
+        config.database.source = Source::Bundled;
+
+        config
+    }
+
+    /// Write these settings, keeping the comments and everything else in the file.
+    pub(crate) fn save(&self, paths: &Paths) -> Result<()> {
         let file = paths.config().join("journaldock.toml");
         let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
-        let changed = self.put_ports_in(&text)?;
+        let changed = self.put_in(&text)?;
+        Self::parse(&changed)?;
 
         let old = file.with_extension("toml.old");
         write_new(&old, &text)?;
@@ -94,26 +220,42 @@ impl Config {
         fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
     }
 
-    /// Settings from another installation, with the ports of this one.
-    pub(crate) fn with_ports_of_this_computer(&self, text: &str) -> Result<String> {
-        let changed = self.put_ports_in(text)?;
+    /// Settings from another installation, with the ports and the database of this one.
+    pub(crate) fn for_this_computer(&self, text: &str) -> Result<String> {
+        let changed = self.put_in(text)?;
         Self::parse(&changed)?;
 
         Ok(changed)
     }
 
-    fn put_ports_in(&self, text: &str) -> Result<String> {
+    fn put_in(&self, text: &str) -> Result<String> {
         let mut document: toml_edit::DocumentMut = text
             .parse()
             .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
 
-        for (table, port) in [("app", self.app.port), ("database", self.database.port)] {
-            let value = document.get_mut(table).and_then(|table| table.get_mut("port"));
-            if let Some(value) = value.and_then(|value| value.as_value_mut()) {
-                let around = value.decor().clone();
-                *value = i64::from(port).into();
-                *value.decor_mut() = around;
-            }
+        let database = &self.database;
+        put(&mut document, &["app"], "port", i64::from(self.app.port));
+        put(&mut document, &["database"], "port", i64::from(database.port));
+        put(&mut document, &["database"], "memory", database.memory.name());
+        let named = document
+            .get("database")
+            .is_some_and(|table| table.get("source").is_some());
+        if named || database.source == Source::External {
+            let source = match database.source {
+                Source::Bundled => "bundled",
+                Source::External => "external",
+            };
+            put(&mut document, &["database"], "source", source);
+        }
+        if let Some(server) = &database.server {
+            let table = &["database", "server"];
+            put(&mut document, table, "host", server.host.as_str());
+            put(&mut document, table, "port", i64::from(server.port));
+            put(&mut document, table, "name", server.name.as_str());
+            put(&mut document, table, "user", server.user.as_str());
+            put(&mut document, table, "tls", server.tls);
+        } else if let Some(table) = document.get_mut("database").and_then(|table| table.as_table_like_mut()) {
+            table.remove("server");
         }
 
         Ok(document.to_string())
@@ -141,6 +283,23 @@ impl Config {
     }
 }
 
+/// Set one value, leaving its comment and the rest of the file alone.
+fn put(document: &mut toml_edit::DocumentMut, tables: &[&str], name: &str, value: impl Into<toml_edit::Value>) {
+    let mut item = document.as_item_mut();
+    for table in tables {
+        item = &mut item[table];
+        if item.is_none() {
+            *item = toml_edit::table();
+        }
+    }
+
+    let mut value = value.into();
+    if let Some(old) = item.get(name).and_then(|old| old.as_value()) {
+        *value.decor_mut() = old.decor().clone();
+    }
+    item[name] = toml_edit::Item::Value(value);
+}
+
 impl Secrets {
     pub fn load(paths: &Paths) -> Result<Self> {
         let file = paths.config().join("secrets.toml");
@@ -160,8 +319,19 @@ impl Secrets {
             app_key: format!("base64:{}", BASE64_STANDARD.encode(random::<32>()?)),
             database_password: hex(&random::<24>()?),
             database_root_password: hex(&random::<24>()?),
+            server_password: None,
+            installation: None,
         };
         write_new(&file, &secrets.to_text()?)
+    }
+
+    /// Replace the file in one step, so that a power failure cannot lose the secrets.
+    pub(crate) fn save(&self, paths: &Paths) -> Result<()> {
+        let file = paths.config().join("secrets.toml");
+        let unfinished = file.with_extension("toml.new");
+        write_new(&unfinished, &self.to_text()?)?;
+
+        fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
     }
 
     pub(crate) fn to_text(&self) -> Result<String> {
@@ -249,13 +419,51 @@ mod tests {
         )
         .unwrap();
         let config = Config::load(&paths).unwrap();
-        config.with_ports(Some(8), None).unwrap().save_ports(&paths).unwrap();
+        config.with(Some(8), None, None).unwrap().save(&paths).unwrap();
         assert_eq!(
             fs::read_to_string(file).unwrap(),
             "# mine\n[app]\nport = 8 # web\n\n[database]\nport = 2\nmemory = \"high\"\n"
         );
         assert!(paths.config().join("journaldock.toml.old").exists());
-        assert!(config.with_ports(Some(2), None).is_err());
-        assert!(config.with_ports(Some(0), None).is_err());
+        assert!(config.with(Some(2), None, None).is_err());
+        assert!(config.with(Some(0), None, None).is_err());
+
+        let server = Server {
+            host: "db.example.org".into(),
+            port: 3306,
+            name: "journal".into(),
+            user: "editor".into(),
+            tls: true,
+        };
+        config.with_server(&server).save(&paths).unwrap();
+        let moved = Config::load(&paths).unwrap();
+        assert_eq!(moved.external(), Some(&server));
+        moved.with_bundled().save(&paths).unwrap();
+        let back = Config::load(&paths).unwrap();
+        assert_eq!(back.external(), None);
+        assert_eq!(back.database.server, Some(server));
+        // A backup from elsewhere must not bring its server along...
+        let other =
+            "[app]\nport = 5\n\n[database]\nport = 6\nsource = \"external\"\n\n[database.server]\nhost = \"x\"\n";
+        let mine = Config::parse(&config.for_this_computer(other).unwrap()).unwrap();
+        assert_eq!(
+            (mine.app.port, mine.external(), mine.database.server.as_ref()),
+            (1, None, None)
+        );
+    }
+
+    #[test]
+    fn addresses_cannot_carry_anything_else() {
+        let server = |host: &str| {
+            Config::parse(&format!(
+                "[app]\nport = 1\n[database]\nport = 2\nsource = \"external\"\n[database.server]\nhost = \"{host}\"\n"
+            ))
+        };
+
+        assert!(server("10.0.0.5").unwrap().external().unwrap().tls);
+        for host in ["", "a b", "user@host", "host/name", "a\\nuser=root"] {
+            assert!(server(host).is_err(), "{host}");
+        }
+        assert!(Config::parse("[app]\nport = 1\n[database]\nport = 2\nsource = \"external\"\n").is_err());
     }
 }

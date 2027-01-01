@@ -3,15 +3,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::config::{self, Config, Secrets};
+use crate::config::{self, Config, Memory, Secrets};
+use crate::mysql::Place;
 use crate::paths::Paths;
 use crate::process::{Process, background};
 use crate::worker::Worker;
 use crate::{
-    Context, Error, Notice, Report, Result, Step, backup, control, disk, fail, known, mysql, port, server, step,
+    Context, Error, Notice, Report, Result, Step, backup, control, disk, external, fail, known, mysql, port, server,
+    step,
 };
+
+const SERVER_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -30,7 +34,43 @@ impl Status {
 }
 
 pub fn is_installed(paths: &Paths) -> bool {
-    mysql::is_installed(paths) && paths.database().exists()
+    let external = || Config::load(paths).is_ok_and(|config| config.external().is_some());
+
+    mysql::is_installed(paths) && (paths.database().exists() || external())
+}
+
+/// Refuse to use the bundled database while the data is on another server.
+pub(crate) fn ensure_not_moved(paths: &Paths, config: &Config) -> Result<()> {
+    if config.external().is_none() && backup::moved_file(paths).exists() {
+        return known(
+            "The data was moved to another server. Set source to \"external\" in journaldock.toml again, and move the data back from the panel or with --database use-bundled.",
+            [],
+        );
+    }
+
+    Ok(())
+}
+
+/// Do something with the database while JournalDock is stopped.
+pub(crate) fn with_database<T>(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let result = if config.external().is_some() {
+        work()
+    } else {
+        port::ensure_free(config.database.port)?;
+        mysql::start(paths, config, secrets).and_then(|database| {
+            let result = work();
+            mysql::stop(database, paths, config, secrets);
+            result
+        })
+    };
+    mysql::release(paths);
+
+    result
 }
 
 /// Download MySQL and prepare the data folder. Running it again completes whatever is missing.
@@ -45,6 +85,10 @@ pub fn install(paths: &Paths, package: Option<&Path>, report: &mut Report) -> Re
     Config::create(paths)?;
     Secrets::create(paths)?;
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
+    if config.external().is_some() {
+        return Ok(());
+    }
+    ensure_not_moved(paths, &config)?;
 
     if !paths.database().exists() {
         port::ensure_free(config.database.port)?;
@@ -80,7 +124,10 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
 
     forget_failure(paths);
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
-    port::ensure_free(config.database.port)?;
+    ensure_not_moved(paths, &config)?;
+    if config.external().is_none() {
+        port::ensure_free(config.database.port)?;
+    }
     port::ensure_free(config.app.port)?;
 
     #[cfg(windows)]
@@ -92,6 +139,8 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     let asked = Arc::clone(&stopping);
     let workers = Arc::new(AtomicBool::new(false));
     let working = Arc::clone(&workers);
+    let reachable = Arc::new(AtomicBool::new(false));
+    let reached = Arc::clone(&reachable);
     control::listen(&control_file(paths), move |request| match request {
         "stop" => {
             asked.store(true, Ordering::SeqCst);
@@ -99,15 +148,58 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
         }
         "status" => true,
         "workers" => working.load(Ordering::SeqCst),
+        "database" => reached.load(Ordering::SeqCst),
         _ => false,
     })?;
 
-    let result = mysql::start(paths, &config, &secrets)
-        .and_then(|database| run_application(paths, &config, &secrets, &stopping, &workers, ready, database));
+    let database = match config.external() {
+        Some(_) => {
+            let place = Place::current(paths, &config, &secrets);
+            wait_for_server(paths, &secrets, &place, &stopping).map(|()| {
+                // From here on, the bundled database is out of date...
+                let _ = config::write_new(&backup::moved_file(paths), "");
+                reachable.store(true, Ordering::SeqCst);
+                watch(paths.clone(), place, Arc::clone(&stopping), reachable);
+                None
+            })
+        }
+        None => mysql::start(paths, &config, &secrets).map(Some),
+    };
+    let result =
+        database.and_then(|database| run_application(paths, &config, &secrets, &stopping, &workers, ready, database));
     mysql::release(paths);
     let _ = fs::remove_file(control_file(paths));
 
     result
+}
+
+/// Check the other server before using it. After a power failure, the network may need a moment.
+fn wait_for_server(paths: &Paths, secrets: &Secrets, place: &Place, stopping: &AtomicBool) -> Result<()> {
+    let end = Instant::now() + SERVER_LIMIT;
+    while Instant::now() < end && !stopping.load(Ordering::SeqCst) {
+        if external::is_reachable(paths, place)? {
+            break;
+        }
+        sleep(Duration::from_secs(1));
+    }
+
+    external::ensure_ours(paths, secrets, place)
+}
+
+/// Keep asking the other server whether it still answers. This logs in every time, because servers
+/// block a computer that only knocks.
+fn watch(paths: Paths, place: Place, stopping: Arc<AtomicBool>, reachable: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        while !stopping.load(Ordering::SeqCst) {
+            for _ in 0..40 {
+                sleep(Duration::from_millis(250));
+                if stopping.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
+            reachable.store(mysql::admin(&paths, &place, "ping").unwrap_or(false), Ordering::SeqCst);
+        }
+    });
 }
 
 fn run_application(
@@ -117,7 +209,7 @@ fn run_application(
     stopping: &AtomicBool,
     working: &AtomicBool,
     ready: impl FnOnce(&Config),
-    mut database: Process,
+    mut database: Option<Process>,
 ) -> Result<()> {
     let mut application = None;
     let mut workers = [
@@ -141,7 +233,7 @@ fn run_application(
                 ready(config);
             }
 
-            for program in std::iter::once(&mut database).chain(&mut application) {
+            for program in database.iter_mut().chain(&mut application) {
                 if program.exited().is_some() {
                     return known(
                         "{} stopped unexpectedly. See the folder {}.",
@@ -158,7 +250,9 @@ fn run_application(
     // The database goes last, because the others still need it to finish their work...
     let workers = workers.into_iter().filter_map(Worker::into_process);
     server::stop(application.into_iter().chain(workers).collect());
-    mysql::stop(database, paths, config, secrets);
+    if let Some(database) = database {
+        mysql::stop(database, paths, config, secrets);
+    }
 
     result
 }
@@ -212,13 +306,20 @@ pub(crate) fn wait_for_workers(paths: &Paths) {
     }
 }
 
-/// Save everything in one file, and return where it is. The site keeps running meanwhile.
-pub fn back_up(paths: &Paths, target: Option<&Path>, report: &mut Report) -> Result<PathBuf> {
-    create_folders(paths)?;
-    let Some(_only) = lock_file(&paths.run().join("backup.lock"))? else {
+/// Hold off other backups, restores, and moves until the returned handle is dropped.
+pub(crate) fn only_one(paths: &Paths) -> Result<File> {
+    let Some(only) = lock_file(&paths.run().join("backup.lock"))? else {
         return known("Another backup or restore is still running.", []);
     };
     backup::remove_unfinished(paths);
+
+    Ok(only)
+}
+
+/// Save everything in one file, and return where it is. The site keeps running meanwhile.
+pub fn back_up(paths: &Paths, target: Option<&Path>, report: &mut Report) -> Result<PathBuf> {
+    create_folders(paths)?;
+    let _only = only_one(paths)?;
 
     let target = target.map_or_else(|| backup::default_file(paths, "journaldock"), Path::to_path_buf);
     if status(paths)?.supervisor {
@@ -227,6 +328,9 @@ pub fn back_up(paths: &Paths, target: Option<&Path>, report: &mut Report) -> Res
     } else {
         let _lock = lock(paths)?;
         backup::recover(paths)?;
+        if let Ok(config) = Config::load(paths) {
+            ensure_not_moved(paths, &config)?;
+        }
         back_up_stopped(paths, &target, report)?;
     }
 
@@ -239,24 +343,15 @@ fn back_up_stopped(paths: &Paths, target: &Path, report: &mut Report) -> Result<
     }
 
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
-    port::ensure_free(config.database.port)?;
-    let result = mysql::start(paths, &config, &secrets).and_then(|database| {
-        let result = backup::create(paths, &config, &secrets, target, report);
-        mysql::stop(database, paths, &config, &secrets);
-        result
-    });
-    mysql::release(paths);
-
-    result
+    with_database(paths, &config, &secrets, || {
+        backup::create(paths, &config, &secrets, target, report)
+    })
 }
 
 /// Replace all data with a backup. Returns where the data from before is, if there was any.
 pub fn restore(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option<PathBuf>> {
     create_folders(paths)?;
-    let Some(_only) = lock_file(&paths.run().join("backup.lock"))? else {
-        return known("Another backup or restore is still running.", []);
-    };
-    backup::remove_unfinished(paths);
+    let _only = only_one(paths)?;
     // Find out about a bad file while the site still runs...
     let size = backup::check(file, report)?;
     // A new database needs about as much again as its SQL, and the files are copied once...
@@ -289,8 +384,12 @@ fn restore_stopped(paths: &Paths, file: &Path, report: &mut Report) -> Result<Op
     };
 
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
-    port::ensure_free(config.database.port)?;
-    let result = backup::restore(paths, &config, &secrets, file, report);
+    if config.external().is_some() {
+        external::ensure_ours(paths, &secrets, &Place::current(paths, &config, &secrets))?;
+    } else {
+        port::ensure_free(config.database.port)?;
+    }
+    let result = backup::restore(paths, &config, &secrets, file, before.as_deref(), report);
     mysql::release(paths);
 
     result.map(|()| before)
@@ -305,12 +404,20 @@ pub(crate) fn forget_failure(paths: &Paths) {
     let _ = fs::remove_file(failure_file(paths));
 }
 
-/// Change one or both ports, and restart when JournalDock is running.
-pub fn set_ports(paths: &Paths, app: Option<u16>, database: Option<u16>) -> Result<Config> {
+/// Change the given settings, and restart when JournalDock is running.
+pub fn change_settings(
+    paths: &Paths,
+    app: Option<u16>,
+    database: Option<u16>,
+    memory: Option<Memory>,
+) -> Result<Config> {
     create_folders(paths)?;
     Config::create(paths)?;
     let old = Config::load(paths)?;
-    let new = old.with_ports(app, database)?;
+    let new = old.with(app, database, memory)?;
+    if new == old {
+        return Ok(new);
+    }
 
     for (old, new) in [(old.app.port, new.app.port), (old.database.port, new.database.port)] {
         if old != new {
@@ -319,7 +426,7 @@ pub fn set_ports(paths: &Paths, app: Option<u16>, database: Option<u16>) -> Resu
     }
 
     let running = stop(paths)?;
-    new.save_ports(paths)?;
+    new.save(paths)?;
     if running {
         start_in_background(paths)?;
     }
@@ -335,9 +442,11 @@ pub fn status(paths: &Paths) -> Result<Status> {
         supervisor: running,
         database_installed: is_installed(paths),
         database: running
-            && config
-                .as_ref()
-                .is_some_and(|config| mysql::answers(config.database.port)),
+            && config.as_ref().is_some_and(|config| match config.external() {
+                // Only the supervisor knows, because it logs in now and then...
+                Some(_) => control::ask(&control_file(paths), "database").is_ok(),
+                None => mysql::answers(config.database.port),
+            }),
         application: running && config.as_ref().is_some_and(|config| server::answers(config.app.port)),
         workers: running && control::ask(&control_file(paths), "workers").is_ok(),
     })
@@ -410,7 +519,7 @@ pub fn create_folders(paths: &Paths) -> Result<()> {
 }
 
 // The system releases this lock even when the program is killed...
-fn lock(paths: &Paths) -> Result<File> {
+pub(crate) fn lock(paths: &Paths) -> Result<File> {
     lock_file(&paths.run().join("lock"))?.map_or_else(|| fail("JournalDock is already running from this folder."), Ok)
 }
 

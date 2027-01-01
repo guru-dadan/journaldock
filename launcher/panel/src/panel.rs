@@ -1,14 +1,15 @@
 use std::path::PathBuf;
+use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn};
 use std::time::Duration;
 
-use journaldock_launcher::config::Config;
+use journaldock_launcher::config::{Config, Memory, Server};
 use journaldock_launcher::language::{Language, fill};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::supervisor::{self, Status};
-use journaldock_launcher::{Error, Notice, Result, Step, control, server};
+use journaldock_launcher::{Error, Notice, Result, Step, control, moving, server};
 use slint::{ComponentHandle, Weak};
 
 slint::include_modules!();
@@ -132,23 +133,57 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
     window.on_open_logs(on(|app| {
         app.report(open::that_detached(app.paths.logs()).map_err(broken))
     }));
-    window.on_edit_ports(on(|app| {
+    window.on_edit_database(on(App::edit_database));
+    window.on_use_bundled(on(App::use_bundled));
+    window.on_edit_settings(on(|app| {
         let window = app.window.unwrap();
         if let Ok(config) = app.config() {
             window.set_app_port(config.app.port.to_string().into());
             window.set_database_port(config.database.port.to_string().into());
+            let memory = Memory::ALL.iter().position(|memory| *memory == config.database.memory);
+            window.set_memory(memory.unwrap_or(0) as i32);
         }
         window.set_message("".into());
         window.set_success("".into());
         window.set_page(1);
     }));
     let saver = app.clone();
-    window.on_save_ports(move |app_port, database_port| {
+    window.on_save_settings(move |app_port, database_port, memory| {
         // An impossible number becomes 0, which the core refuses with an explanation...
         let [app_port, database_port] = [app_port, database_port].map(|port| port.trim().parse::<u16>().unwrap_or(0));
         saver.run("Saving...", move |app| {
-            supervisor::set_ports(&app.paths, Some(app_port), Some(database_port))?;
+            let memory = Memory::ALL.get(memory as usize).copied();
+            supervisor::change_settings(&app.paths, Some(app_port), Some(database_port), memory)?;
             let _ = app.window.upgrade_in_event_loop(|window| window.set_page(0));
+            Ok(())
+        });
+    });
+
+    let tester = app.clone();
+    window.on_test_server(move |form| {
+        tester.run("Testing the server...", move |app| {
+            let found = moving::test_server(&app.paths, &typed(&form)?, &form.password, &mut app.progress())?;
+            let mut text = fill(
+                &app.language
+                    .translate("JournalDock can use this server, which has MySQL {}."),
+                &[found.version],
+            );
+            if found.untested {
+                text.push(' ');
+                text.push_str(
+                    &app.language
+                        .translate("This version is newer than the ones JournalDock was tested with."),
+                );
+            }
+            app.show_success(text);
+            Ok(())
+        });
+    });
+    let mover = app.clone();
+    window.on_use_server(move |form| {
+        mover.run("Testing the server...", move |app| {
+            let saved = moving::use_server(&app.paths, &typed(&form)?, &form.password, &mut app.progress())?;
+            app.moved(saved);
             Ok(())
         });
     });
@@ -176,7 +211,85 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
     tray.on_quit(on(App::quit));
 }
 
+/// The server from the form. An impossible port becomes 0, which the core refuses with an explanation.
+fn typed(form: &ServerForm) -> Result<Server> {
+    Server {
+        host: form.host.trim().into(),
+        port: form.port.trim().parse().unwrap_or(0),
+        name: form.name.trim().into(),
+        user: form.user.trim().into(),
+        tls: form.tls,
+    }
+    .checked()
+}
+
 impl App {
+    fn edit_database(&self) {
+        let window = self.window.unwrap();
+        let config = self.config().ok();
+        let server = config.as_ref().and_then(|config| config.database.server.as_ref());
+        window.set_server(ServerForm {
+            host: server.map_or("", |server| &server.host).into(),
+            port: server.map_or(3306, |server| server.port).to_string().into(),
+            name: server.map_or("journaldock", |server| &server.name).into(),
+            user: server.map_or("journaldock", |server| &server.user).into(),
+            password: "".into(),
+            tls: server.is_none_or(|server| server.tls),
+        });
+        self.describe_place(config.as_ref());
+        window.set_message("".into());
+        window.set_success("".into());
+        window.set_page(5);
+    }
+
+    fn describe_place(&self, config: Option<&Config>) {
+        let server = config.and_then(|config| config.external());
+        let external = server.is_some();
+        let text = match server {
+            Some(server) => fill(
+                &self
+                    .language
+                    .translate("The data is in the database {} on {}. Leave the password empty to keep the saved one."),
+                &[server.name.clone(), server.host.clone()],
+            ),
+            None => self
+                .language
+                .translate("The data is in the database of JournalDock itself, on this computer."),
+        };
+        let _ = self.window.upgrade_in_event_loop(move |window| {
+            window.set_external(external);
+            window.set_place(text.into());
+        });
+    }
+
+    fn use_bundled(&self) {
+        self.run("Testing the server...", |app| {
+            let saved = moving::use_bundled(&app.paths, &mut app.progress())?;
+            app.moved(Some(saved));
+            Ok(())
+        });
+    }
+
+    fn moved(&self, saved: Option<PathBuf>) {
+        self.show_success(match saved {
+            Some(saved) => fill(
+                &self
+                    .language
+                    .translate("The data has been moved. A backup from before is in {}."),
+                &[saved.display().to_string()],
+            ),
+            None => self.language.translate("JournalDock uses this server now."),
+        });
+        self.describe_place(self.config().ok().as_ref());
+        // The password has done its work...
+        let _ = self.window.upgrade_in_event_loop(|window| {
+            let mut form = window.get_server();
+            form.password = "".into();
+            window.set_server(form);
+            window.set_page(0);
+        });
+    }
+
     fn start(&self, mysql_file: Option<PathBuf>) {
         self.run("Starting...", move |app| {
             if !supervisor::is_installed(&app.paths) {
@@ -376,7 +489,20 @@ impl App {
             Some(port) if running => fill(&self.language.translate("Running on port {}"), &[port.to_string()]),
             _ => self.language.translate("Stopped"),
         };
-        let database = if status.database_installed {
+        let server = config.as_ref().and_then(|config| config.external());
+        let database = if let Some(server) = server {
+            match (status.database, status.supervisor) {
+                (true, _) => fill(
+                    &self.language.translate("Connected to {}"),
+                    slice::from_ref(&server.host),
+                ),
+                (false, true) => fill(
+                    &self.language.translate("No answer from {}"),
+                    slice::from_ref(&server.host),
+                ),
+                (false, false) => fill(&self.language.translate("On {}"), slice::from_ref(&server.host)),
+            }
+        } else if status.database_installed {
             describe(status.database, config.as_ref().map(|config| config.database.port))
         } else {
             self.language.translate("Not downloaded yet")

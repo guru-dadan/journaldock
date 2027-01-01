@@ -41,6 +41,7 @@ On Linux, the same program is called `journaldock`. Windows and macOS would trea
 - `cargo test -p journaldock-launcher` doesn't need a database.
 - `cargo test` needs MySQL 9.7 and a `DATABASE_URL` that points to an existing database used only for tests. Its user must be allowed to create databases.
 - `.github/scripts/service.sh` tries the systemd service on Ubuntu in CI. It uses `sudo`, adds a user, and writes to `/opt`, so don't run it on a computer you care about. CI can't restart its computer, so that still has to be tried by hand.
+- `.github/scripts/server.sh` moves the data of a package to MySQL 9.7 in a container and back, and checks that MySQL 8.4 and MariaDB are refused. It needs Docker.
 - `tests/translations.rs` fails when a text has no Indonesian translation in `lang/id.json`.
 
 ## Checks on GitHub

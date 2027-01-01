@@ -12,14 +12,14 @@ JournalDock aims to run on computers as old as possible. Two things set the limi
 | Linux | Ubuntu 16.04 (to be tested) | Ubuntu 22.04; 20.04 (to be tested) |
 | Processor | 64-bit | 64-bit |
 
-The first column is Rust's own limit. The panel library and the framework may raise it.
+The first column is Rust's own limit. The panel library and the framework may raise it. It can't be reached yet: JournalDock also uses MySQL's own tools to work with another server, and those need the second column.
 
 The Linux package is built and tested on Ubuntu 22.04. Other distributions of the same age or newer may work, but nobody has tested them yet. The service needs systemd.
 
 ## Older computers
 
 - **Readers and editors don't install anything.** When JournalDock runs on one computer or server, other computers only need a browser.
-- **A computer too weak for MySQL** can use [MySQL on another server](database.md).
+- **A computer with little memory** can use [MySQL on another server](database.md). Its system must still be able to run the MySQL tools.
 - **Windows 7, Windows 8, and 32-bit systems can't run JournalDock.** Standard Rust needs Windows 10, MySQL 9.7 is 64-bit only, and those systems no longer get security fixes.
 
 ## Browsers

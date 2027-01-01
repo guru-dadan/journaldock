@@ -1,4 +1,4 @@
-import { AboutSlint, Button, LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator } from "std-widgets.slint";
 
 export enum Stage { loading, stopped, working, running }
 
@@ -6,6 +6,9 @@ export global Words {
     // Returns the text in the language of the system.
     pure callback t(string) -> string;
 }
+
+// The settings of MySQL on another server, as they were typed.
+export struct ServerForm { host: string, port: string, name: string, user: string, password: string, tls: bool }
 
 component Row inherits HorizontalLayout {
     in property <string> name;
@@ -55,6 +58,12 @@ export component Panel inherits Window {
     in property <string> backup;
     in-out property <string> app-port;
     in-out property <string> database-port;
+    // 0 is low, 1 is normal, and 2 is high.
+    in-out property <int> memory;
+    // Whether the data is on another server, and a sentence about where it is.
+    in property <bool> external;
+    in property <string> place;
+    in-out property <ServerForm> server;
     in-out property <int> page;
 
     callback start();
@@ -63,8 +72,12 @@ export component Panel inherits Window {
     callback stop();
     callback open-site();
     callback open-logs();
-    callback save-ports(string, string);
-    callback edit-ports();
+    callback save-settings(string, string, int);
+    callback edit-settings();
+    callback edit-database();
+    callback test-server(ServerForm);
+    callback use-server(ServerForm);
+    callback use-bundled();
     callback back-up();
     callback choose-backup();
     callback restore();
@@ -72,10 +85,10 @@ export component Panel inherits Window {
 
     title: "JournalDock";
     icon: @image-url("../../../assets/icon.png");
-    min-width: 460px;
-    preferred-width: 460px;
-    min-height: 440px;
-    preferred-height: 440px;
+    min-width: 500px;
+    preferred-width: 500px;
+    min-height: 480px;
+    preferred-height: 480px;
 
     VerticalLayout {
         padding: 20px;
@@ -166,6 +179,116 @@ export component Panel inherits Window {
             }
         }
 
+        if root.page == 5: VerticalLayout {
+            spacing: 8px;
+            Text { text: root.place; wrap: word-wrap; }
+            if !root.external: Text {
+                text: Words.t("The data can move to MySQL 9.7 or newer on another computer. Ask its administrator for an empty database.");
+                wrap: word-wrap;
+                opacity: 0.8;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: Words.t("Address of the server"); }
+                    LineEdit {
+                        text <=> root.server.host;
+                        placeholder-text: "db.example.org";
+                        accessible-label: Words.t("Address of the server");
+                    }
+                }
+                VerticalLayout {
+                    width: 160px;
+                    spacing: 4px;
+                    Text { text: Words.t("Port"); }
+                    LineEdit {
+                        text <=> root.server.port;
+                        input-type: number;
+                        accessible-label: Words.t("Port");
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: Words.t("Name of the database"); }
+                    LineEdit {
+                        text <=> root.server.name;
+                        accessible-label: Words.t("Name of the database");
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: Words.t("User"); }
+                    LineEdit {
+                        text <=> root.server.user;
+                        accessible-label: Words.t("User");
+                    }
+                }
+            }
+            Text { text: Words.t("Password"); }
+            LineEdit {
+                text <=> root.server.password;
+                input-type: password;
+                accessible-label: Words.t("Password");
+            }
+            CheckBox {
+                text: Words.t("Only use an encrypted connection (TLS)");
+                checked <=> root.server.tls;
+            }
+            if !root.server.tls: Text {
+                text: Words.t("Without TLS, others on the network may be able to read the data.");
+                color: #b45309;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: Words.t("Back");
+                    clicked => {
+                        root.message = "";
+                        root.success = "";
+                        root.page = 0;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: Words.t("Test the connection");
+                    enabled: root.stage != Stage.working;
+                    clicked => { root.test-server(root.server); }
+                }
+                Button {
+                    text: root.external ? Words.t("Use this server") : Words.t("Move to this server");
+                    primary: true;
+                    enabled: root.stage != Stage.working;
+                    clicked => { root.use-server(root.server); }
+                }
+            }
+            if root.external: Button {
+                text: Words.t("Move back to the database of JournalDock itself");
+                enabled: root.stage != Stage.working;
+                clicked => { root.use-bundled(); }
+            }
+            if root.stage == Stage.working: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.doing;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.cancellable: Button {
+                    text: Words.t("Cancel");
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+
         if root.page == 1: VerticalLayout {
             spacing: 8px;
             Text { text: Words.t("Port of the application"); }
@@ -179,6 +302,16 @@ export component Panel inherits Window {
                 text <=> root.database-port;
                 input-type: number;
                 accessible-label: Words.t("Port of the database");
+            }
+            Text { text: Words.t("Memory for the database"); }
+            ComboBox {
+                model: [
+                    Words.t("Low, for old computers and small journals"),
+                    Words.t("Normal"),
+                    Words.t("High, for busy servers"),
+                ];
+                current-index <=> root.memory;
+                accessible-label: Words.t("Memory for the database");
             }
             Text {
                 text: Words.t("JournalDock restarts when it is running. Its address changes with the port of the application.");
@@ -198,7 +331,7 @@ export component Panel inherits Window {
                 Button {
                     text: Words.t("Save");
                     primary: true;
-                    clicked => { root.save-ports(root.app-port, root.database-port); }
+                    clicked => { root.save-settings(root.app-port, root.database-port, root.memory); }
                 }
             }
         }
@@ -271,7 +404,7 @@ export component Panel inherits Window {
             }
         }
 
-        if root.page == 0 && root.success != "": Text {
+        if (root.page == 0 || root.page == 5) && root.success != "": Text {
             text: root.success;
             color: #15803d;
             wrap: word-wrap;
@@ -305,9 +438,14 @@ export component Panel inherits Window {
         if root.page == 0: HorizontalLayout {
             spacing: 8px;
             Button {
-                text: Words.t("Change ports");
+                text: Words.t("Settings");
                 enabled: root.stage == Stage.stopped || root.stage == Stage.running;
-                clicked => { root.edit-ports(); }
+                clicked => { root.edit-settings(); }
+            }
+            Button {
+                text: Words.t("Database");
+                enabled: root.stage == Stage.stopped || root.stage == Stage.running;
+                clicked => { root.edit-database(); }
             }
             Button {
                 text: Words.t("Change a password");

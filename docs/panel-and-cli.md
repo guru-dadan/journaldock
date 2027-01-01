@@ -1,6 +1,6 @@
 # Panel and CLI
 
-> **What works now:** the panel with one-click start, stop, changing ports, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--reset-password`, `--backup`, and `--restore`. On Linux, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
+> **What works now:** the panel with one-click start, stop, settings, moving the database, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--set-memory`, `--database`, `--reset-password`, `--backup`, and `--restore`. On Linux, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
@@ -29,13 +29,12 @@ On macOS, drag JournalDock from the `.dmg` to Applications. Its data is in `~/Li
 
 ### Contents
 
-The panel shows whether the database, the application, and the background workers run, and on which ports. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Change ports**, **Change a password**, **Open logs**, and **About**.
+The panel shows whether the database, the application, and the background workers run, and on which ports. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Settings** (ports and memory), **Database** ([another server](database.md)), **Change a password**, **Open logs**, and **About**.
 
 *Planned:*
 
 | Row | Shows | Buttons |
 | --- | --- | --- |
-| Database | Version | Use another server |
 | Storage | Active location, free space when known, and the last test result | Change location, Test connection |
 | Backup | Time and size of the last backup | Open folder |
 | Updates | Current version, latest version, and the last update's result | Check, Update, Go back to the previous version |
@@ -59,7 +58,9 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | `journaldock --start`, `--stop`, `--restart` | Control the services |
 | `journaldock --set-port 8080` | Change the application's port |
 | `journaldock --set-db-port 33070` | Change the database port |
-| `journaldock --database` | Show, test, change, and move the database |
+| `journaldock --set-memory low` | Change how much memory the bundled database uses: `low`, `normal`, or `high` |
+| `journaldock --database` | Show where the data is |
+| `journaldock --database test`, `use-server`, `use-bundled` | Test a server, [move the data](database.md) there, or move it back. The password is asked for |
 | `journaldock --check-config` | Check the configuration files |
 | `journaldock --storage` | Show, test, change, and move the file location |
 | `journaldock --backup [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--restore` asks first; `--yes` skips the question |

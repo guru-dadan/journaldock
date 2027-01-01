@@ -63,6 +63,10 @@ SQL
         printf 'manuscript\r\n\0' > "$DATA/data/files/private/1/Sub/a.bin"
         ;;
 
+    drop-trigger)
+        sql -e 'DROP TRIGGER IF EXISTS ci_trigger'
+        ;;
+
     # Print what `fill` stored, to compare it after a restore.
     show)
         sql -e 'SELECT id, HEX(words), HEX(bytes) FROM ci_sample ORDER BY id'

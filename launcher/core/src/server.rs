@@ -4,7 +4,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::config::{Config, Secrets};
-use crate::mysql::DATABASE;
+use crate::mysql::Place;
 use crate::paths::Paths;
 use crate::process::{Process, background};
 use crate::{Context, Result, fail, known};
@@ -146,13 +146,7 @@ fn command(paths: &Paths, config: &Config, secrets: &Secrets) -> Command {
         .env("SERVER_PORT", config.app.port.to_string())
         .env("LOG_CHANNEL", "stderr")
         .env("DB_CONNECTION", "mysql")
-        .env(
-            "DATABASE_URL",
-            format!(
-                "mysql://{DATABASE}:{}@127.0.0.1:{}/{DATABASE}",
-                secrets.database_password, config.database.port
-            ),
-        )
+        .env("DATABASE_URL", Place::current(paths, config, secrets).url())
         .env("SESSION_DRIVER", "database")
         .env("CACHE_STORE", "database")
         .env("QUEUE_CONNECTION", "database")
