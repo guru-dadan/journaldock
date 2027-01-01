@@ -125,7 +125,7 @@ fn extract_zip(file: File, target: &Path, wanted: fn(&Path) -> bool) -> Result<(
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(broken)?;
-        let Some(path) = inner_path(Path::new(entry.name()))? else {
+        let Some(path) = inner_path(Path::new(entry.name().map_err(broken)?.as_ref()))? else {
             continue;
         };
         if entry.is_dir() || !wanted(&path) {
