@@ -1,6 +1,6 @@
 name: Build CI
 
-# A quick check of every change. packages.yml builds and tries the real packages.
+# A quick check of every change, which builds no packages. full-test.yml does that.
 on:
     push:
         branches: [main]
@@ -17,9 +17,9 @@ on:
 permissions:
     contents: read
 
-# A new push replaces the check that still runs, except one that also tries the packages.
+# A new push replaces the check that still runs.
 concurrency:
-    group: ${{ github.workflow }}-${{ contains(github.event.head_commit.message, '[full]') && github.run_id || github.ref }}
+    group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true
 
 jobs:
@@ -72,8 +72,3 @@ jobs:
 
             - name: Test
               run: cargo test --workspace
-
-    packages:
-        name: Packages
-        if: contains(github.event.head_commit.message, '[full]')
-        uses: ./.github/workflows/packages.yml

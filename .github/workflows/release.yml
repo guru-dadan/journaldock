@@ -22,9 +22,9 @@ jobs:
                   node packaging/version.mjs ${tag:+"$tag"}
 
     packages:
-        name: Packages
+        name: Full Test
         needs: version
-        uses: ./.github/workflows/packages.yml
+        uses: ./.github/workflows/full-test.yml
 
     publish:
         name: Publish

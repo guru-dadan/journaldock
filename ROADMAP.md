@@ -130,7 +130,8 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 - [x] Jurnal hanya terlihat oleh admin situs dan pengguna yang punya peran di sana
 - [ ] Mengelola peran: admin, manajer jurnal, editor, editor bagian, penelaah, penyunting, penulis
 - [ ] Undangan peran
-- [ ] Pengaturan SMTP dari browser; tanpa SMTP, pesan dan tautan tetap tersedia di aplikasi
+- [ ] Pengiriman email lewat SMTP, diatur dari browser, dengan tombol kirim email percobaan; tanpa SMTP, pesan dan tautan tetap tersedia di aplikasi
+- [ ] Isian siap pakai untuk Mailjet, Cloudflare Email Service, dan Gmail, di samping SMTP umum
 - [ ] Antarmuka Indonesia dan Inggris. Sudah berlaku untuk semua halaman yang ada dan dijaga tes; centang di akhir fase
 
 **Selesai bila** dua jurnal hidup berdampingan dan tes membuktikan pengguna jurnal A tidak dapat melihat data jurnal B.
@@ -179,6 +180,9 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 - [ ] Ganti mode dari panel dan CLI, dengan penjelasan risikonya
 - [ ] Mode jaringan: alamat LAN dan izin firewall
 - [ ] Mode publik: domain, HTTPS, layanan systemd di Linux atau layanan Windows
+- [ ] Cloudflare Tunnel dari panel dan CLI, tanpa IP publik dan tanpa membuka port: klik, masuk ke Cloudflare di browser, pilih domain, lalu tunnel dan DNS dibuat otomatis
+- [ ] Alamat percobaan sementara lewat Cloudflare tanpa akun dan domain, hanya untuk demo
+- [ ] `cloudflared` diunduh hanya saat fitur ini dipakai, diperiksa SHA-256-nya, dan dijalankan serta dihentikan bersama JournalDock
 - [ ] Pembatasan laju, batas unggahan, audit keamanan
 - [ ] Cadangan terjadwal ke folder lain
 - [ ] Pindahkan jurnal dari Windows atau macOS ke Linux lewat cadangan

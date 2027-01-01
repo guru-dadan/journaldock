@@ -1,7 +1,7 @@
-name: Packages
+name: Full Test
 
-# Builds the packages and tries them on all four systems, which takes about half an hour. It runs for a
-# release, from the "Run workflow" button, and after a push whose message contains [full].
+# Builds the packages and tries them on all four systems, which takes about half an hour. It only
+# runs for a release and from the "Run workflow" button, never after a push.
 on:
     workflow_call:
     workflow_dispatch:

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Move the data of the running package to MySQL in containers, and back. Needs Docker.
-set -euo pipefail
+set -Eeuo pipefail
+
+# Everyone can read an annotation, but only people with an account can read the log.
+trap 'echo "::error::server.sh stopped at line $LINENO: $(tail -n 1 "$RUNNER_TEMP/last.txt" 2> /dev/null)"' ERR
 
 password='T3st #"\ only'
 here=$(dirname "$0")
@@ -15,19 +18,29 @@ root() {
 }
 
 database() {
-    printf '%s\n' "$password" | "$CLI" --database "$1" --host localhost --port "$2" --name journal --user editor
+    printf '%s\n' "$password" | "$CLI" --database "$1" --host localhost --port "$2" --name journal --user editor 2>&1 |
+        tee "$RUNNER_TEMP/last.txt"
 }
 
 # Expect a refusal that mentions $1.
 refused() {
     local words=$1
     shift
-    if "$@" > "$RUNNER_TEMP/refusal.txt" 2>&1; then
+    if "$@"; then
         echo "This should have been refused: $*" >&2
-        exit 1
+        return 1
     fi
-    cat "$RUNNER_TEMP/refusal.txt"
-    grep -q "$words" "$RUNNER_TEMP/refusal.txt"
+    grep -q "$words" "$RUNNER_TEMP/last.txt"
+}
+
+# Wait until the server on port $1 greets, which it only does once its first start is complete.
+greets() {
+    for _ in $(seq 60); do
+        if [ "$(timeout 2 head -c 5 < "/dev/tcp/127.0.0.1/$1" 2> /dev/null | wc -c)" = 5 ]; then return; fi
+        sleep 2
+    done
+    echo "The server on port $1 does not answer." | tee "$RUNNER_TEMP/last.txt"
+    return 1
 }
 
 # A server with a certificate for its own name, as an administrator would set it up.
@@ -46,10 +59,7 @@ docker run -d --name new -p 127.0.0.1:33306:3306 -v "$certificates:/certificates
     --ssl-cert=/certificates/certificate.pem --ssl-key=/certificates/key.pem > /dev/null
 serve old 33307 mysql:8.4
 serve maria 33308 mariadb:11.8
-for _ in $(seq 60); do
-    if root -e 'SELECT 1' > /dev/null 2>&1; then break; fi
-    sleep 2
-done
+for port in 33306 33307 33308; do greets "$port"; done
 root << 'SQL'
 CREATE DATABASE journal;
 CREATE USER 'editor'@'%' IDENTIFIED BY 'T3st #"\\ only' REQUIRE SSL;

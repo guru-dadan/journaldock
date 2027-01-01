@@ -50,16 +50,16 @@ On Linux, the same program is called `journaldock`. Windows and macOS would trea
 | --- | --- |
 | A push to `main` or a pull request | [ci.yml](../.github/workflows/ci.yml): format, lint, all tests with MySQL 9.7, and the frontend, on Linux only |
 | A change of only Markdown files, the banner, or the logos | Nothing |
-| A release, the **Run workflow** button of **Packages**, or a push whose message contains `[full]` | [packages.yml](../.github/workflows/packages.yml): builds the packages and tries them on Windows, Linux, and both kinds of Mac. About half an hour |
+| A release, or the **Run workflow** button of **Full Test** | [full-test.yml](../.github/workflows/full-test.yml): builds the packages and tries them on Windows, Linux, and both kinds of Mac. About half an hour |
 
-The quick check doesn't notice mistakes that only happen on Windows or macOS. Use `[full]` after changing the launcher, the packages, or the installer. A newer push stops a quick check that still runs, but never the full one.
+The quick check doesn't notice mistakes that only happen on Windows or macOS. Run **Full Test** by hand after changing the launcher, the packages, or the installer. A newer push stops a quick check that still runs, but never the full one.
 
 ## Releasing a test version
 
-Releases are built by [release.yml](../.github/workflows/release.yml), which reuses packages.yml. The archives that get published are the ones that were unpacked, started, and tested on all four systems.
+Releases are built by [release.yml](../.github/workflows/release.yml), which reuses full-test.yml. The archives that get published are the ones that were unpacked, started, and tested on all four systems.
 
 1. Set the same version in `Cargo.toml` and in the `Cargo.toml` of `launcher/core`, `launcher/cli`, and `launcher/panel`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main`.
-2. To try the packages first, run the **Packages** workflow by hand from the Actions tab. It publishes nothing. GitHub keeps its packages for a week, as `package-…` at the bottom of the run's page.
+2. To try the packages first, run the **Full Test** workflow by hand from the Actions tab. It publishes nothing. GitHub keeps its packages for a week, as `package-…` at the bottom of the run's page.
 3. Push a tag with the same version:
 
     ```sh
