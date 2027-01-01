@@ -70,7 +70,8 @@ jobs:
             - name: Install and start the package
               run: |
                   "$CLI" --install
-                  "$CLI" --start
+                  "$CLI" --start | tee "$RUNNER_TEMP/start.txt"
+                  bash .github/scripts/package.sh setup "$RUNNER_TEMP/start.txt"
                   "$CLI" --status
                   bash .github/scripts/package.sh visit
 

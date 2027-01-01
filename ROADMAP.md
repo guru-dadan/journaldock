@@ -83,16 +83,16 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 
 - [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-and-cli.md)
 - [x] Sekali klik **Jalankan** seperti Laragon: unduh MySQL bila belum ada, siapkan database, nyalakan semuanya, lalu buka browser. Kemajuan terlihat, dapat dibatalkan dan dilanjutkan, dan berkas MySQL dapat dipilih sendiri
-- [ ] Installer Windows: pilih folder, pintasan, dan uninstaller yang bertanya sebelum menyentuh data. Isinya sama dengan ZIP, tanpa MySQL
+- [x] Installer Windows: pilih folder, pintasan, dan uninstaller yang bertanya sebelum menyentuh data. Isinya sama dengan ZIP, tanpa MySQL
 - [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
 - [x] Periksa bentrokan port dan ganti port dari panel maupun CLI
 - [ ] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
 - [ ] CLI lengkap dan layanan systemd di Ubuntu
-- [ ] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
+- [x] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
 - [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
 - [ ] Cadangan dengan kata sandi
-- [ ] Tangkapan layar panel macOS dari GitHub Actions di setiap perubahan
+- [x] Tangkapan layar panel macOS dari GitHub Actions di setiap perubahan
 - [ ] Pesan galat yang dapat dipahami orang awam
 
 **Selesai bila** orang nonteknis dapat memasang, mengganti port, mencadangkan, dan memindahkan JournalDock tanpa bantuan, serta data berhasil dipindah dari MySQL bawaan ke server lain dan kembali lagi.
@@ -118,12 +118,16 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 
 ## Fase 3: Pengguna, jurnal, dan peran
 
-- [ ] Login, registrasi, reset kata sandi, 2FA
-- [ ] Jurnal: nama, slug, ISSN, kebijakan, rubrik
-- [ ] Peran: admin, manajer jurnal, editor, editor bagian, penelaah, penyunting, penulis
-- [ ] Izin per jurnal dan undangan peran
+- [x] Login, logout, dan pembatasan percobaan
+- [x] Ganti kata sandi yang lupa lewat tautan dari panel dan CLI
+- [ ] Registrasi, reset kata sandi lewat email, 2FA
+- [x] Membuat jurnal: nama, slug, bahasa utama, ISSN, dan halaman publiknya
+- [ ] Mengubah jurnal, kebijakan, dan rubrik
+- [x] Jurnal hanya terlihat oleh admin situs dan pengguna yang punya peran di sana
+- [ ] Mengelola peran: admin, manajer jurnal, editor, editor bagian, penelaah, penyunting, penulis
+- [ ] Undangan peran
 - [ ] Pengaturan SMTP dari browser; tanpa SMTP, pesan dan tautan tetap tersedia di aplikasi
-- [ ] Antarmuka Indonesia dan Inggris
+- [ ] Antarmuka Indonesia dan Inggris. Sudah berlaku untuk semua halaman yang ada dan dijaga tes; centang di akhir fase
 
 **Selesai bila** dua jurnal hidup berdampingan dan tes membuktikan pengguna jurnal A tidak dapat melihat data jurnal B.
 

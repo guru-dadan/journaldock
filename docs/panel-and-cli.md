@@ -1,6 +1,6 @@
 # Panel and CLI
 
-> **What works now:** the panel with one-click start, stop, changing ports, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--quit`, `--status`, `--set-port`, `--set-db-port`, `--backup`, and `--restore`. Everything marked *planned* below is still a design, and so are the other commands.
+> **What works now:** the panel with one-click start, stop, changing ports, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--quit`, `--status`, `--set-port`, `--set-db-port`, `--reset-password`, `--backup`, and `--restore`. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
@@ -15,7 +15,7 @@ One click is enough, like in Laragon. **Start** does everything that is still mi
 1. Download MySQL from the official server and check it. Progress is shown, and the download can be cancelled and continued later.
 2. Prepare the database with its own random passwords.
 3. Start the database, the application, and the background workers.
-4. Open the browser.
+4. Open the browser, at the [setup](getting-started.md) if that hasn't been done yet.
 
 Later, **Start** only does steps 3 and 4. Someone without internet can choose a MySQL file that was already downloaded.
 
@@ -29,7 +29,7 @@ On macOS, drag JournalDock from the `.dmg` to Applications. Its data is in `~/Li
 
 ### Contents
 
-The panel shows whether the database and the application run, and on which port. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Change ports**, **Open logs**, and **About**.
+The panel shows whether the database and the application run, and on which port. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Change ports**, **Change a password**, **Open logs**, and **About**.
 
 *Planned:*
 
@@ -59,10 +59,11 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | `journaldock --check-config` | Check the configuration files |
 | `journaldock --storage` | Show, test, change, and move the file location |
 | `journaldock --backup [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--restore` asks first; `--yes` skips the question |
+| `journaldock --reset-password EMAIL` | Show a link that lets this user choose a new password, once, within 30 minutes |
 | `journaldock --quit` | Stop everything and close the panel |
 | `journaldock --rollback` | Go back to the version before the update |
 
-`--install` doesn't register a systemd service yet, and `--status` doesn't show the workers yet. In a terminal, `--start` offers to install the database when it is missing.
+`--install` doesn't register a systemd service yet, and `--status` doesn't show the workers yet. In a terminal, `--start` offers to install the database when it is missing. Until the [setup](getting-started.md) is done, `--start` also shows the link that opens it, even when JournalDock is already running.
 
 The panel and CLI use the same core, so they must behave the same. On Ubuntu, `--install` will need `sudo` to register the service, but the service runs as its own user, not as root.
 

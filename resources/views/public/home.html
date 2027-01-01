@@ -1,0 +1,14 @@
+{% extends "layouts.public" %}
+
+{% block content %}
+<h1 class="text-3xl font-semibold">{{ __("Journals") }}</h1>
+{% if journals %}
+<ul class="mt-6 space-y-3">
+    {% for journal in journals %}
+    <li><a href="/j/{{ journal.slug }}" class="link text-lg" lang="{{ journal.primary_locale }}">{{ journal.name }}</a></li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="mt-6">{{ __("There are no journals yet.") }}</p>
+{% endif %}
+{% endblock %}

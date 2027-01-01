@@ -66,6 +66,7 @@ export component Panel inherits Window {
     callback back-up();
     callback choose-backup();
     callback restore();
+    callback change-password(string);
 
     title: "JournalDock";
     icon: @image-url("../assets/icon.png");
@@ -232,6 +233,37 @@ export component Panel inherits Window {
             }
         }
 
+        if root.page == 4: VerticalLayout {
+            spacing: 10px;
+            Text { text: Words.t("Email address of the user"); }
+            email := LineEdit {
+                accessible-label: Words.t("Email address of the user");
+                accepted => { root.change-password(self.text); }
+            }
+            Text {
+                text: Words.t("The browser opens a page where the new password can be chosen.");
+                wrap: word-wrap;
+                opacity: 0.8;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: Words.t("Cancel");
+                    clicked => {
+                        root.message = "";
+                        root.page = 0;
+                    }
+                }
+                Button {
+                    text: Words.t("Continue");
+                    primary: true;
+                    enabled: email.text != "";
+                    clicked => { root.change-password(email.text); }
+                }
+            }
+        }
+
         if root.page == 0 && root.success != "": Text {
             text: root.success;
             color: #15803d;
@@ -269,6 +301,15 @@ export component Panel inherits Window {
                 text: Words.t("Change ports");
                 enabled: root.stage == Stage.stopped || root.stage == Stage.running;
                 clicked => { root.edit-ports(); }
+            }
+            Button {
+                text: Words.t("Change a password");
+                enabled: root.stage == Stage.running;
+                clicked => {
+                    root.message = "";
+                    root.success = "";
+                    root.page = 4;
+                }
             }
             Button { text: Words.t("Open logs"); clicked => { root.open-logs(); } }
             Rectangle { horizontal-stretch: 1; }

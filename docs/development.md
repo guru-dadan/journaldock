@@ -33,12 +33,14 @@ On Ubuntu, the same program is called `journaldock`. Windows and macOS would tre
 - `--install --mysql-file FILE` uses a MySQL package you already downloaded.
 - The `JOURNALDOCK_HOME` environment variable puts `data/` and `mysql/` in another folder.
 - The panel uses Indonesian or English, depending on the system's language. Its texts are in `launcher/panel/ui/panel.slint` and `src/panel.rs`, with translations in `lang/id.json`.
+- `--start` shows the link that opens the [setup](getting-started.md). Without the launcher, `cargo run -- setup:link` prints it, and `cargo run -- password:link EMAIL` makes a link for changing a password.
 - Logs are in `data/logs/`, and MySQL's own log is in `data/mysql/*.err`.
 
 ## Tests
 
 - `cargo test -p journaldock-launcher` doesn't need a database.
 - `cargo test` needs MySQL 9.7 and a `DATABASE_URL` that points to an existing database used only for tests. Its user must be allowed to create databases.
+- `tests/translations.rs` fails when a text has no Indonesian translation in `lang/id.json`.
 
 ## Releasing a test version
 

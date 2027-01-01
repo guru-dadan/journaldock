@@ -20,6 +20,7 @@ const HELP: &str = "JournalDock
   --set-db-port PORT                Change the port of the database
   --backup [FILE]                   Save the database, files, and settings in one ZIP file
   --restore FILE [--yes]            Replace all data with a backup
+  --reset-password EMAIL            Show a link for choosing a new password
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version";
 
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
         ("--backup", 2) => back_up(Some(Path::new(&arguments[1]))),
         ("--restore", 2) => restore(Path::new(&arguments[1]), false),
         ("--restore", 3) if arguments[2] == "--yes" => restore(Path::new(&arguments[1]), true),
+        ("--reset-password", 2) => reset_password(&arguments[1]),
         ("--version", 1) => {
             println!("JournalDock {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -150,11 +152,9 @@ fn run() -> Result<()> {
 fn start() -> Result<()> {
     let paths = Paths::discover()?;
     if supervisor::status(&paths)?.supervisor {
-        println!(
-            "JournalDock is already running at {}",
-            server::url(&Config::load(&paths)?)
-        );
-        return Ok(());
+        let config = Config::load(&paths)?;
+        println!("JournalDock is already running at {}", server::url(&config));
+        return show_setup(&paths, &config);
     }
 
     if !supervisor::is_installed(&paths) {
@@ -174,6 +174,20 @@ fn start() -> Result<()> {
 
     let config = supervisor::start_in_background(&paths)?;
     println!("JournalDock is running at {}", server::url(&config));
+    show_setup(&paths, &config)
+}
+
+fn show_setup(paths: &Paths, config: &Config) -> Result<()> {
+    let address = server::address_to_open(paths, config)?;
+    if address != server::url(config) {
+        println!("To set it up, open this link within 30 minutes:\n{address}");
+    }
+    Ok(())
+}
+
+fn reset_password(email: &OsString) -> Result<()> {
+    let link = supervisor::password_link(&Paths::discover()?, &email.to_string_lossy())?;
+    println!("This link changes the password once, within 30 minutes. Only give it to that user:\n{link}");
     Ok(())
 }
 

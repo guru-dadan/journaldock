@@ -43,6 +43,15 @@ case "$1" in
         curl --fail --silent --show-error --output /dev/null "http://localhost:$port/"
         ;;
 
+    # Check that starting prints a setup link, in the output in file $2, and that only the link opens the setup.
+    setup)
+        link=$(grep -o 'http://[^ ]*/setup/open?[^ ]*' "$2" | tr -d '\r')
+        cookies="$RUNNER_TEMP/cookies.txt"
+        curl --fail --silent --show-error --location --cookie-jar "$cookies" --cookie "$cookies" "$link" | grep '"component":"Setup' > /dev/null
+        status=$(curl --silent --output /dev/null --write-out '%{http_code}' "${link%/open*}")
+        test "$status" = 403
+        ;;
+
     # Store text and bytes that are easily damaged on the way.
     fill)
         sql <<'SQL'

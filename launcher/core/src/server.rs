@@ -7,9 +7,11 @@ use crate::config::{Config, Secrets};
 use crate::mysql::DATABASE;
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Result, fail};
+use crate::{Context, Result, fail, known};
 
 const START_LIMIT: Duration = Duration::from_secs(60);
+/// The exit status of `password:link` when nobody has the email address.
+const NO_SUCH_USER: i32 = 3;
 const STOP_LIMIT: Duration = Duration::from_secs(30);
 
 pub fn migrate(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> {
@@ -87,6 +89,41 @@ pub fn answers(port: u16) -> bool {
 
 pub fn url(config: &Config) -> String {
     format!("http://localhost:{}", config.app.port)
+}
+
+/// The address to open in the browser: the setup until it is done, and the site after that.
+pub fn address_to_open(paths: &Paths, config: &Config) -> Result<String> {
+    let output = command(paths, config, &Secrets::load(paths)?)
+        .arg("setup:link")
+        .output()
+        .context("The JournalDock server cannot be started")?;
+    if !output.status.success() {
+        return fail(format!(
+            "The setup link cannot be made. {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    let link = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok(if link.is_empty() { url(config) } else { link })
+}
+
+/// A link that lets the user with this email address choose a new password.
+pub fn password_link(paths: &Paths, config: &Config, email: &str) -> Result<String> {
+    let email = email.trim();
+    let output = command(paths, config, &Secrets::load(paths)?)
+        .args(["password:link", "--", email])
+        .output()
+        .context("The JournalDock server cannot be started")?;
+
+    match output.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned()),
+        Some(NO_SUCH_USER) => known("No user has the email address {}.", [email.to_owned()]),
+        _ => fail(format!(
+            "The link cannot be made. {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
 }
 
 pub fn program(paths: &Paths) -> PathBuf {

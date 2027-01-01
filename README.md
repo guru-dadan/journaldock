@@ -2,7 +2,7 @@
 
 A scholarly journal management system like Open Journal Systems, packaged to be portable like XAMPP: the application, its database, settings, and data live together in one folder and start together. For Windows, macOS, and Ubuntu Server.
 
-**Status: technical proof (Phase 0).** The portable package installs and runs, but there are no journal features yet, and there is no download. You can build it from source and help us test it.
+**Status: early development.** You can install it, set it up in the browser, and create journals with a public page. Submissions, reviews, and publishing don't exist yet, and there is no download. You can build it from source and help us test it.
 
 ## Try it
 
@@ -19,10 +19,10 @@ node packaging/package.mjs
 
 The result is in `dist/JournalDock`:
 
-- **Windows and macOS:** open `JournalDock` and click **Start**. **Back up** saves everything in one file. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
-- **Ubuntu:** run `./journaldock --install`, then `./journaldock --start`. Stop it with `./journaldock --stop`.
+- **Windows and macOS:** open `JournalDock` and click **Start**. Your browser opens the setup. **Back up** saves everything in one file. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
+- **Ubuntu:** run `./journaldock --install`, then `./journaldock --start`, and open the link that it shows. Stop it with `./journaldock --stop`.
 
-The first start downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. The site shows the framework's welcome page for now.
+The first start downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. [Getting started](docs/getting-started.md) explains the setup.
 
 Everything stays inside that folder, apart from Rust's and Node's own build files. To remove JournalDock, stop it and delete the folder.
 

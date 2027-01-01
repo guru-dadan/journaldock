@@ -1,6 +1,6 @@
 # Security
 
-> Mostly a design. The MySQL download check, the local-only database, and the random passwords already work.
+> Mostly a design. The MySQL download check, the local-only database, the random passwords, the protected setup, and the limit on sign-in attempts already work.
 
 | Threat | Protection |
 | --- | --- |
@@ -10,7 +10,9 @@
 | A compromised web administrator account | The site only shows that a new version exists; installing it is only possible from the panel or CLI |
 | Outside access to the bundled database | It listens on `127.0.0.1` only, with random passwords per installation and an application account with limited rights |
 | Secret keys being read | Access to `data/config` is restricted; secrets never go into logs |
-| Repeated sign-in attempts | Rate limiting and two-factor authentication |
+| A stranger who finishes the setup first and becomes administrator | The setup only opens through a signed link from the panel or CLI, valid for 30 minutes. It closes for good once there is an administrator |
+| A leaked password link | It works once, for 30 minutes, and can only be made on the computer that runs JournalDock |
+| Repeated sign-in attempts | Rate limiting, and *planned* two-factor authentication |
 | Eavesdropping on a connection to MySQL on another server | TLS is required for connections to other computers |
 | Leaked cloud keys | Encrypted, never logged, and limited to one bucket |
 | Dangerous uploads | The type is checked from the contents, and files are stored outside the public folder |

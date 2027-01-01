@@ -1,0 +1,12 @@
+{% extends "layouts.public" %}
+
+{% block content %}
+<h1 class="text-3xl font-semibold" lang="{{ journal.primary_locale }}">{{ journal.name }}</h1>
+{% if journal.issn_print or journal.issn_online %}
+<dl class="mt-4 space-y-1 text-stone-700">
+    {% if journal.issn_print %}<div><dt class="inline">{{ __("ISSN (print)") }}:</dt> <dd class="inline">{{ journal.issn_print }}</dd></div>{% endif %}
+    {% if journal.issn_online %}<div><dt class="inline">{{ __("ISSN (online)") }}:</dt> <dd class="inline">{{ journal.issn_online }}</dd></div>{% endif %}
+</dl>
+{% endif %}
+<p class="mt-6">{{ __("This journal has not published an issue yet.") }}</p>
+{% endblock %}

@@ -114,3 +114,32 @@ async fn full_text_search_finds_saved_rows(_app: Application) -> laravel::Result
 
     Ok(())
 }
+
+// Two requests only compete when each has its own connection, so this test saves its data...
+#[laravel::test(app = on_saved_data)]
+async fn only_one_of_two_setups_succeeds(app: Application) -> laravel::Result<()> {
+    use app::actions::setup::create_admin;
+    use app::models::{Locale, SiteSetting, User};
+
+    app.command("migrate --force").await.assert_successful();
+
+    let password = laravel::hash::Password::from("rahasia-sekali");
+    let results = tokio::join!(
+        create_admin("Satu", "satu@example.com", &password, Locale::En),
+        create_admin("Dua", "dua@example.com", &password, Locale::En),
+    );
+
+    let emails = ["satu@example.com", "dua@example.com"];
+    let saved = User::query().filter(User::email.is_in(emails)).count().await;
+    User::query().filter(User::email.is_in(emails)).delete().await?;
+    let mut settings = SiteSetting::current().await?;
+    laravel::model::update!(settings {
+        setup_completed_at: None::<laravel::time::Timestamp>
+    })
+    .await?;
+
+    let created = [results.0?, results.1?].into_iter().flatten().count();
+    assert_eq!((created, saved?), (1, 1));
+
+    Ok(())
+}

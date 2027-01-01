@@ -19,6 +19,10 @@ Most of this is still a design. The note at the top of each page says which part
 
 Each guide is written together with its feature, so that it matches the real application.
 
+- [Getting started](getting-started.md): the setup, your first journal, and forgotten passwords
+
+Still to be written:
+
 | Guide | Phase |
 | --- | --- |
 | Installing on Windows, macOS, and Ubuntu | 1 |

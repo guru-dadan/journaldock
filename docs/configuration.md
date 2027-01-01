@@ -11,6 +11,8 @@ All installation settings are in `data/config/`. The folder is part of `data/`, 
 
 The panel, the CLI, and a text editor all change the same files. No setting can be changed in only one of them.
 
+What belongs to the site rather than to this computer, such as the language and the journals, is set in the browser and stored in the database.
+
 ## Example `journaldock.toml`
 
 ```toml

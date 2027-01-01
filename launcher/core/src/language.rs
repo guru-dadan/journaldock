@@ -1,9 +1,18 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use serde_json::Value;
+
 /// The same file the website uses, so a text is never translated twice.
-static INDONESIAN: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../lang/id.json")).unwrap_or_default());
+static INDONESIAN: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    let texts: HashMap<String, Value> = serde_json::from_str(include_str!("../../../lang/id.json")).unwrap_or_default();
+
+    // The website also has texts with a plural, which are objects. The launcher has none...
+    texts
+        .into_iter()
+        .filter_map(|(english, text)| Some((english, text.as_str()?.to_owned())))
+        .collect()
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {

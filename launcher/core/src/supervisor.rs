@@ -328,6 +328,15 @@ pub fn quit(paths: &Paths) -> Result<()> {
     stop(paths).map(drop)
 }
 
+/// A link for choosing a new password, for users who forgot theirs.
+pub fn password_link(paths: &Paths, email: &str) -> Result<String> {
+    if !status(paths)?.application {
+        return known("Start JournalDock first.", []);
+    }
+
+    server::password_link(paths, &Config::load(paths)?, email)
+}
+
 /// Ask the running supervisor to stop, and wait until it has.
 pub fn stop(paths: &Paths) -> Result<bool> {
     if control::ask(&control_file(paths), "stop").is_err() {

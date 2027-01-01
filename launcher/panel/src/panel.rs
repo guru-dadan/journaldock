@@ -153,6 +153,15 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
         });
     });
 
+    let changer = app.clone();
+    window.on_change_password(move |email| {
+        changer.run("Making the link...", move |app| {
+            let link = supervisor::password_link(&app.paths, &email)?;
+            let _ = app.window.upgrade_in_event_loop(|window| window.set_page(0));
+            open::that_detached(link).map_err(broken)
+        });
+    });
+
     tray.on_show_panel(on(|app| {
         let window = app.window.unwrap();
         let _ = window.show();
@@ -176,7 +185,7 @@ impl App {
 
             app.show_step("Starting...", -1.0, false);
             let config = supervisor::start_in_background(&app.paths)?;
-            open::that_detached(server::url(&config)).map_err(broken)
+            open::that_detached(server::address_to_open(&app.paths, &config)?).map_err(broken)
         });
     }
 
@@ -251,10 +260,14 @@ impl App {
     }
 
     fn open_site(&self) {
-        self.report(
-            self.config()
-                .and_then(|config| open::that_detached(server::url(&config)).map_err(broken)),
-        );
+        // Making the setup link takes a moment, so the window must not wait for it...
+        let app = self.clone();
+        spawn(move || {
+            app.report(app.config().and_then(|config| {
+                let address = server::address_to_open(&app.paths, &config)?;
+                open::that_detached(address).map_err(broken)
+            }));
+        });
     }
 
     /// Stop everything, then close the panel. Running work is cancelled first.

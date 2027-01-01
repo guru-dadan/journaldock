@@ -59,6 +59,19 @@ MySQL runs as a separate program and talks to JournalDock over the local network
 6. **No absolute paths are stored**, except a file location the user chose. The folder must keep working after it moves to another drive.
 7. **Updates and service control never happen from the website**, only from the panel or CLI.
 
+### What the server does now
+
+| Address | Purpose | Made with |
+| --- | --- | --- |
+| `/`, `/j/{journal}` | Public pages | Server templates, readable without JavaScript |
+| `/setup` | First administrator; `404` once one exists | Inertia |
+| `/login`, `/password` | Signing in, and choosing a new password through a link | Inertia |
+| `/dashboard` | The journals of the signed-in user | Inertia |
+
+- A site administrator sees all journals and may create them. Everyone else only sees journals in which they have a role; any other journal is `404`.
+- Whoever creates a journal becomes its manager. Roles can't be managed yet.
+- The language of a page is that of the user, then the choice made during the setup, then the browser, then the site. Texts are written in English in the code and translated in `lang/id.json`, for templates, React, the panel, and the CLI alike.
+
 ### Three ways to use it
 
 | Mode | Access | Use |
