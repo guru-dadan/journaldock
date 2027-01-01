@@ -1,6 +1,6 @@
 # Roadmap JournalDock
 
-JournalDock adalah sistem pengelolaan jurnal ilmiah seperti Open Journal Systems (OJS), tetapi dikemas portabel seperti XAMPP atau Laragon: **seluruh ekosistemnya (aplikasi, database, pengaturan, dan data) terpusat di satu folder dan sekali jalan.** Portabel di sini bukan berarti tanpa instalasi; installer boleh ada. Basis data diunduh dengan satu klik dari panel. Di Ubuntu Server cukup satu perintah.
+JournalDock adalah sistem pengelolaan jurnal ilmiah seperti Open Journal Systems (OJS), tetapi dikemas portabel seperti XAMPP atau Laragon: **seluruh ekosistemnya (aplikasi, database, pengaturan, dan data) terpusat di satu folder dan sekali jalan.** Portabel di sini bukan berarti tanpa instalasi; installer boleh ada. Basis data diunduh dengan satu klik dari panel. Di server Linux cukup satu perintah.
 
 Status: **perencanaan, belum ada kode aplikasi.** Terakhir diperbarui 1 Januari 2027.
 
@@ -10,7 +10,7 @@ Fase diurutkan berdasarkan ketergantungan, bukan tanggal. Sebuah fase selesai bi
 
 1. **Windows:** seperti Laragon. Pasang lewat installer (atau ekstrak ZIP), buka `JournalDock.exe`, lalu klik **Jalankan** sekali. MySQL diunduh, database disiapkan, aplikasi dinyalakan, dan browser dibuka secara otomatis.
 2. **macOS:** buka `JournalDock.app`, lalu langkahnya sama. Tersedia untuk Apple Silicon dan Intel.
-3. **Ubuntu Server:** `journaldock --install` untuk memasang dan `journaldock --update` untuk memperbarui.
+3. **Linux:** `journaldock --install` untuk memasang dan `journaldock --update` untuk memperbarui.
 4. Tidak perlu memasang PHP, Node, Composer, atau web server. Di Windows dan macOS tidak perlu hak administrator.
 5. Internet hanya diperlukan untuk mengunduh database dan pembaruan. Keduanya juga dapat dipasang dari berkas yang sudah diunduh.
 6. Secara bawaan seluruh data ada di satu folder. Memindahkan folder itu berarti memindahkan seluruh jurnal. Berkas jurnal dapat dipindah ke folder lain, NAS, atau cloud, dan database dapat memakai MySQL di server lain.
@@ -75,7 +75,7 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
   - [x] Folder `data/` terpisah dari `app/`
   - [ ] Tulis, baca, dan unduh berkas di folder jaringan, MinIO, R2, dan Google Cloud Storage
 
-**Selesai bila** di Windows, macOS, dan Ubuntu yang bersih, halaman JournalDock muncul tanpa memasang apa pun secara manual.
+**Selesai bila** di Windows, Linux, dan macOS yang bersih, halaman JournalDock muncul tanpa memasang apa pun secara manual.
 
 **Titik putusan:** bila gagal, tinjau ulang kerangka atau basis data sebelum fitur dibangun.
 
@@ -88,10 +88,10 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
 - [x] Periksa bentrokan port dan ganti port dari panel maupun CLI
 - [x] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
-- [x] Layanan systemd di Ubuntu lewat `sudo ./journaldock --install`
+- [x] Layanan systemd di Linux lewat `sudo ./journaldock --install`
 - [x] Perintah `--restart` dan `--check-config`
 - [ ] Perintah `--database` dan `--storage`, bersama fiturnya
-- [ ] Panel untuk Ubuntu Desktop dengan nama `journaldock-gui`, sesudah layanan systemd: paket yang sama dengan server, entri di menu aplikasi, ikon tray bila desktopnya mendukung, dan uji tampilan di CI. Distro lain menyusul setelah ada pengujinya
+- [ ] Panel untuk Linux desktop dengan nama `journaldock-gui`, sesudah layanan systemd: paket yang sama dengan server, entri di menu aplikasi, ikon tray bila desktopnya mendukung, dan uji tampilan di CI. Distro lain menyusul setelah ada pengujinya
 - [x] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
 - [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
 - [ ] Cadangan dengan kata sandi
@@ -115,7 +115,7 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Perbaiki `dependabot.yml` dan `SECURITY.md` yang masih templat
 - [ ] Tes penolakan: manifest palsu, berkas rusak, versi lebih rendah, unduhan terputus, migrasi gagal, disk penuh, aplikasi baru tidak menyala, dan proses dimatikan di tiap langkah
 
-**Selesai bila** versi lama diperbarui ke versi baru di Windows, macOS, dan Ubuntu, dan setiap skenario tes penolakan berakhir dengan versi lama tetap berjalan dan data utuh.
+**Selesai bila** versi lama diperbarui ke versi baru di Windows, Linux, dan macOS, dan setiap skenario tes penolakan berakhir dengan versi lama tetap berjalan dan data utuh.
 
 Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dari rilis sebelumnya**, beserta panduan penggunanya.
 
@@ -177,12 +177,12 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 
 - [ ] Ganti mode dari panel dan CLI, dengan penjelasan risikonya
 - [ ] Mode jaringan: alamat LAN dan izin firewall
-- [ ] Mode publik: domain, HTTPS, layanan systemd di Ubuntu atau layanan Windows
+- [ ] Mode publik: domain, HTTPS, layanan systemd di Linux atau layanan Windows
 - [ ] Pembatasan laju, batas unggahan, audit keamanan
 - [ ] Cadangan terjadwal ke folder lain
-- [ ] Pindahkan jurnal dari Windows atau macOS ke Ubuntu lewat cadangan
+- [ ] Pindahkan jurnal dari Windows atau macOS ke Linux lewat cadangan
 
-**Selesai bila** jurnal dari laptop Windows dipindahkan ke Ubuntu Server dan dapat dibuka lewat HTTPS.
+**Selesai bila** jurnal dari laptop Windows dipindahkan ke server Linux dan dapat dibuka lewat HTTPS.
 
 ## Fase 8: Pengindeksan
 

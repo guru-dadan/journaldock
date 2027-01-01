@@ -3,13 +3,13 @@
 | System | File |
 | --- | --- |
 | Windows 10 or later | `windows-x64-setup.exe`, or `windows-x64.zip` without an installer |
-| Ubuntu Server | `linux-x64.tar.gz` |
+| Linux (tested on Ubuntu 22.04) | `linux-x64.tar.gz` |
 | Mac with Apple Silicon | `macos-arm64.dmg` |
 | Mac with Intel | `macos-x64.dmg` |
 
 **Windows:** run the installer, or unpack the ZIP and open `JournalDock` in the new folder. **Mac:** open the file and drag JournalDock to Applications, then open it there. Click **Start**. The first time, this downloads MySQL 9.7 from the official MySQL server. Your browser then opens the setup. To stop everything, choose **Quit** in the menu of the JournalDock icon near the clock.
 
-**Ubuntu Server:** unpack the file and run this in the `JournalDock` folder:
+**Linux:** unpack the file and run this in the `JournalDock` folder:
 
 ```sh
 sudo ./journaldock --install

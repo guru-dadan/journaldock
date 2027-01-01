@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
-# Ubuntu Server only uses the command line program.
+# Linux only uses the command line program.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 journaldock-launcher = { path = "../core" }
 open = "5"

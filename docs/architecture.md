@@ -28,16 +28,16 @@ JournalDock/
 | --- | --- | --- |
 | Windows | `JournalDock.exe` | `journaldock-cli.exe` |
 | macOS | `JournalDock.app` | `journaldock-cli`, inside the `.app` |
-| Ubuntu Desktop | `journaldock-gui` (*planned*) | `journaldock` |
-| Ubuntu Server | None | `journaldock` |
+| Linux desktop | `journaldock-gui` (*planned*) | `journaldock` |
+| Linux server | None | `journaldock` |
 
 - On Windows and macOS, people look for "JournalDock" and click it, so the panel has that name. Those systems usually treat `journaldock` and `JournalDock` as the same file, so the command needs another name.
-- Ubuntu tells them apart, and the command came first there, so the panel gets the longer name.
-- Ubuntu Desktop and Server will use the same package. A server simply doesn't use `journaldock-gui`.
+- Linux tells them apart, and the command came first there, so the panel gets the longer name.
+- Linux desktops and servers will use the same package. A server simply doesn't use `journaldock-gui`.
 
 ### Differences between systems
 
-| | Windows | macOS | Ubuntu Server |
+| | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Package | Installer, or a ZIP with the same contents | `.dmg` with `JournalDock.app`, one per processor type | `tar.gz` |
 | Interface | Panel and tray icon | Panel and menu bar icon | CLI |
@@ -58,7 +58,7 @@ On macOS, data is kept outside the application. Changing the contents of an `.ap
 | Queue, cache, sessions | Stored in MySQL | No Redis needed |
 | Search | MySQL full-text | No Meilisearch needed |
 | Files | `data/files/`, or another folder, NAS, S3, R2, or GCS | Easy to start with, can grow later |
-| Operating systems | 64-bit Windows, macOS (Apple Silicon and Intel), and 64-bit Ubuntu Server | Panel on Windows and macOS, CLI on all; a panel for Ubuntu Desktop is *planned* |
+| Operating systems | 64-bit Windows, macOS (Apple Silicon and Intel), and 64-bit Linux | Panel on Windows and macOS, CLI on all; a panel for Linux desktops is *planned* |
 
 MySQL runs as a separate program and talks to JournalDock over the local network. Only developers need Rust, Node, and the build tools.
 

@@ -6,7 +6,7 @@ This folder documents the whole application. The order of work is in [ROADMAP.md
 
 Most of this is still a design. The note at the top of each page says which parts already work.
 
-- [System requirements](system-requirements.md): Windows, macOS, Ubuntu, and older computers
+- [System requirements](system-requirements.md): Windows, Linux, macOS, and older computers
 - [Architecture](architecture.md): package contents, technology, main decisions
 - [Panel and CLI](panel-and-cli.md): buttons, commands, and ports
 - [Configuration](configuration.md): the `data/config/` folder
@@ -25,7 +25,7 @@ Still to be written:
 
 | Guide | Phase |
 | --- | --- |
-| Installing on Windows, macOS, and Ubuntu | 1 |
+| Installing on Windows, Linux, and macOS | 1 |
 | Troubleshooting | 1 |
 | Updating and going back to an older version | 2 |
 | Site administrators and journal managers | 3 |

@@ -28,7 +28,7 @@ On Windows and macOS, open `JournalDock` in the package folder. Without the pane
 ./journaldock-cli --stop
 ```
 
-On Ubuntu, the same program is called `journaldock`. Windows and macOS would treat that name as the same file as the panel, `JournalDock`.
+On Linux, the same program is called `journaldock`. Windows and macOS would treat that name as the same file as the panel, `JournalDock`.
 
 - `--install --mysql-file FILE` uses a MySQL package you already downloaded.
 - The `JOURNALDOCK_HOME` environment variable puts `data/` and `mysql/` in another folder.

@@ -1,4 +1,4 @@
-//! The systemd service that starts JournalDock together with an Ubuntu server.
+//! The systemd service that starts JournalDock together with a Linux server.
 //!
 //! Only root can control systemd, while JournalDock itself must never run as root. So the command
 //! that is started with sudo talks to systemd, and does everything else as the service's user.

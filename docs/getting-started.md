@@ -5,7 +5,7 @@ This guide takes you from a new JournalDock to the public page of your first jou
 ## 1. Start JournalDock
 
 - **Windows and macOS:** open JournalDock and click **Start**. The first time, it downloads MySQL and prepares everything. Your browser opens when it is ready.
-- **Ubuntu Server:** run `sudo ./journaldock --install`. Open the link that it shows within 30 minutes. JournalDock now starts with the server.
+- **Linux:** run `sudo ./journaldock --install`. Open the link that it shows within 30 minutes. JournalDock now starts with the server.
 
 If you closed the browser, click **Open in browser** in the panel, or run `sudo ./journaldock --start` again for a new link. Typing the address yourself doesn't open the setup. This keeps a stranger from becoming the administrator of your site.
 
@@ -30,7 +30,7 @@ The address starts with `http://localhost`, so it only opens on this computer.
 ## When you forget a password
 
 - **Windows and macOS:** start JournalDock, click **Change a password** in the panel, and enter the email address of the account. The browser opens a page where you choose a new password.
-- **Ubuntu Server:** run `./journaldock --reset-password name@example.com`, and open the link that it shows.
+- **Linux:** run `./journaldock --reset-password name@example.com`, and open the link that it shows.
 
 The link works once, for 30 minutes. Anyone who has it can change the password, so only give it to the owner of the account. A new password signs that account out everywhere else.
 

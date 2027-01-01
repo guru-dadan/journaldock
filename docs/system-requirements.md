@@ -9,10 +9,12 @@ JournalDock aims to run on computers as old as possible. Two things set the limi
 | Windows | 10 or Server 2016 | 10 (to be tested), or Server 2019 |
 | macOS Apple Silicon | 11 | 15 (older versions to be tested) |
 | macOS Intel | 10.12 | 15 (older versions to be tested) |
-| Ubuntu Server | 16.04 (to be tested) | 22.04; 20.04 (to be tested) |
+| Linux | Ubuntu 16.04 (to be tested) | Ubuntu 22.04; 20.04 (to be tested) |
 | Processor | 64-bit | 64-bit |
 
 The first column is Rust's own limit. The panel library and the framework may raise it.
+
+The Linux package is built and tested on Ubuntu 22.04. Other distributions of the same age or newer may work, but nobody has tested them yet. The service needs systemd.
 
 ## Older computers
 

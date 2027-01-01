@@ -1,6 +1,6 @@
 # Panel and CLI
 
-> **What works now:** the panel with one-click start, stop, changing ports, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--reset-password`, `--backup`, and `--restore`. On Ubuntu, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
+> **What works now:** the panel with one-click start, stop, changing ports, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--reset-password`, `--backup`, and `--restore`. On Linux, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
@@ -42,18 +42,18 @@ The panel shows whether the database, the application, and the background worker
 
 Status comes from a real check: the panel connects to MySQL and opens the application's `/up` address. A process that exists doesn't necessarily work.
 
-## Ubuntu Desktop panel
+## Linux desktop panel
 
 *Planned:* `journaldock-gui`, the same panel as on Windows and macOS, in the same package as the command. Some Linux desktops don't show tray icons, so everything must also work from the window, including quitting.
 
 ## CLI commands
 
-On Windows and macOS the program is called `journaldock-cli`, because those systems would treat `journaldock` as the same file as the panel, `JournalDock`. On Ubuntu it is `journaldock`. The architecture page lists [all program names](architecture.md#program-names).
+On Windows and macOS the program is called `journaldock-cli`, because those systems would treat `journaldock` as the same file as the panel, `JournalDock`. On Linux it is `journaldock`. The architecture page lists [all program names](architecture.md#program-names).
 
 | Command | Purpose |
 | --- | --- |
-| `journaldock --install` | Download the database, and prepare the data. With `sudo` on Ubuntu, also [start with the computer](#starting-with-an-ubuntu-server) |
-| `journaldock --remove-service` | Undo that on Ubuntu. The program and its data stay |
+| `journaldock --install` | Download the database, and prepare the data. With `sudo` on Linux, also [start with the computer](#starting-with-a-linux-server) |
+| `journaldock --remove-service` | Undo that on Linux. The program and its data stay |
 | `journaldock --update` | Check, back up, update, and test |
 | `journaldock --status` | Status of the database, application, workers, and ports |
 | `journaldock --start`, `--stop`, `--restart` | Control the services |
@@ -75,7 +75,7 @@ The panel and CLI use the same core, so they must behave the same.
 
 The queue worker and the scheduler do work that visitors don't wait for. When one of them stops, it is started again after 1 second, then 5, 15, and 60 seconds if it keeps stopping. The site stays up meanwhile. When the database or the application stops, JournalDock stops as a whole and tells why.
 
-## Starting with an Ubuntu server
+## Starting with a Linux server
 
 `sudo ./journaldock --install` registers a systemd service, so that JournalDock starts with the server and again after a crash. Without `sudo`, `--install` doesn't register anything.
 

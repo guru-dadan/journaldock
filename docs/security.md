@@ -9,7 +9,7 @@
 | A downgrade to an old, vulnerable version | Lower versions are refused, except through `--rollback` |
 | A compromised web administrator account | The site only shows that a new version exists; installing it is only possible from the panel or CLI |
 | Outside access to the bundled database | It listens on `127.0.0.1` only, with random passwords per installation and an application account with limited rights |
-| A break-in through the website on Ubuntu | The service never runs as root, and can't gain more rights. Installed by root, it can't change its own program either |
+| A break-in through the website on Linux | The service never runs as root, and can't gain more rights. Installed by root, it can't change its own program either |
 | Secret keys being read | Access to `data/config` is restricted; secrets never go into logs |
 | A stranger who finishes the setup first and becomes administrator | The setup only opens through a signed link from the panel or CLI, valid for 30 minutes. It closes for good once there is an administrator |
 | A leaked password link | It works once, for 30 minutes, and can only be made on the computer that runs JournalDock |

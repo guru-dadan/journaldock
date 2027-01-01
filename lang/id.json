@@ -52,7 +52,7 @@
     "New journal": "Jurnal baru",
     "No user has the email address {}.": "Tidak ada pengguna dengan alamat email {}.",
     "Not downloaded yet": "Belum diunduh",
-    "On the computer that runs JournalDock, open the JournalDock panel and click Open in browser. On Ubuntu, run journaldock --start and open the link that it shows.": "Di komputer yang menjalankan JournalDock, buka panel JournalDock lalu klik Buka di browser. Di Ubuntu, jalankan journaldock --start lalu buka tautan yang ditampilkan.",
+    "On the computer that runs JournalDock, open the JournalDock panel and click Open in browser. On Linux, run journaldock --start and open the link that it shows.": "Di komputer yang menjalankan JournalDock, buka panel JournalDock lalu klik Buka di browser. Di Linux, jalankan journaldock --start lalu buka tautan yang ditampilkan.",
     "Open in browser": "Buka di browser",
     "Open logs": "Buka log",
     "Optional. For example 2049-3630.": "Opsional. Misalnya 2049-3630.",
