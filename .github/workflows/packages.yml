@@ -1,0 +1,241 @@
+name: Packages
+
+# Builds the packages and tries them on all four systems, which takes about half an hour. It runs for a
+# release, from the "Run workflow" button, and after a push whose message contains [full].
+on:
+    workflow_call:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    portable:
+        name: Portable (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
+        defaults:
+            run:
+                shell: bash
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Check formatting
+              run: cargo fmt --all --check
+
+            - name: Build assets
+              run: |
+                  npm ci
+                  npm run build
+
+            - name: Lint
+              run: cargo clippy --workspace --all-targets -- -D warnings
+
+            - name: Test the launcher
+              run: cargo test -p journaldock-launcher -p journaldock-cli -p journaldock-panel
+
+            - name: Build the package
+              run: |
+                  if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y libaio1 libnuma1; fi
+                  cargo build --release --workspace
+                  node packaging/package.mjs
+                  node packaging/archive.mjs
+
+            - name: Unpack it in a folder with special letters
+              run: bash .github/scripts/package.sh unpack dist
+
+            - name: Install and start the package
+              run: |
+                  "$CLI" --install
+                  "$CLI" --start | tee "$RUNNER_TEMP/start.txt"
+                  bash .github/scripts/package.sh setup "$RUNNER_TEMP/start.txt"
+                  "$CLI" --status
+                  bash .github/scripts/package.sh visit
+
+            - name: Open the panel, then close it by force
+              if: runner.os != 'Linux'
+              run: |
+                  "$PROGRAMS/JournalDock" &
+                  panel=$!
+                  sleep 10
+                  kill -0 "$panel"
+                  # A second one must show the first one and close by itself.
+                  "$PROGRAMS/JournalDock" &
+                  second=$!
+                  sleep 5
+                  if kill -0 "$second" 2>/dev/null; then echo 'The second panel is still open.'; exit 1; fi
+                  wait "$second"
+                  if [ "$RUNNER_OS" = Windows ]; then
+                      powershell.exe -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $b.Save("$env:RUNNER_TEMP\panel.png")'
+                  else
+                      screencapture -x "$RUNNER_TEMP/panel.png"
+                  fi
+                  kill -9 "$panel"
+                  # The site must stay up without the panel.
+                  bash .github/scripts/package.sh visit
+
+            - uses: actions/upload-artifact@v7
+              if: runner.os != 'Linux' && !cancelled()
+              with:
+                  name: panel-${{ matrix.os }}
+                  path: ${{ runner.temp }}/panel.png
+                  if-no-files-found: warn
+
+            - name: Back up, change, and restore the data
+              run: |
+                  bash .github/scripts/package.sh fill
+                  bash .github/scripts/package.sh show | tee "$RUNNER_TEMP/expected.txt"
+                  "$CLI" --backup "$RUNNER_TEMP/backup.zip"
+                  echo changed > "$DATA/data/files/private/1/Sub/a.bin"
+                  echo new > "$DATA/data/files/private/new"
+                  "$CLI" --restore "$RUNNER_TEMP/backup.zip" --yes
+                  bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
+                  bash .github/scripts/package.sh visit
+
+            # This only holds the sample data above and passwords that exist nowhere else.
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: backup-${{ matrix.os }}
+                  path: |
+                      ${{ runner.temp }}/backup.zip
+                      ${{ runner.temp }}/expected.txt
+                  retention-days: 1
+                  if-no-files-found: error
+
+            - name: Test the application on the packaged MySQL
+              run: |
+                  password=$(sed -n 's/^database_root_password = "\(.*\)"$/\1/p' "$DATA/data/config/secrets.toml")
+                  echo "::add-mask::$password"
+                  port=$(awk '/^\[database\]/ { db = 1 } db && /^port/ { print $3; exit }' "$DATA/data/config/journaldock.toml")
+                  MYSQL_PWD=$password "$DATA/mysql/bin/mysql" -h127.0.0.1 -P"$port" -uroot -e 'CREATE DATABASE journaldock_test'
+                  DATABASE_URL="mysql://root:$password@127.0.0.1:$port/journaldock_test" cargo test -p journaldock-server
+
+            - name: Stop the package
+              run: |
+                  "$CLI" --stop
+                  if grep 'was killed' "$DATA/data/logs/journaldock.log"; then exit 1; fi
+
+            - name: Run as a service on Ubuntu
+              if: runner.os == 'Linux'
+              run: bash .github/scripts/service.sh
+
+            - name: Install and uninstall on Windows
+              if: runner.os == 'Windows'
+              env:
+                  MSYS2_ARG_CONV_EXCL: '*'
+              run: |
+                  silent=(/VERYSILENT /SUPPRESSMSGBOXES /NORESTART)
+                  setup=$(ls dist/JournalDock-*-setup.exe)
+                  "$setup" "${silent[@]}" '/LOG=setup.log'
+                  installed=/c/JournalDock
+                  icacls 'C:\JournalDock'
+                  if icacls 'C:\JournalDock' | grep -E 'BUILTIN.Users|Authenticated Users'; then exit 1; fi
+                  # Installing over it must be refused.
+                  if "$setup" "${silent[@]}"; then echo 'It was installed twice.'; exit 1; fi
+
+                  cp -r "$DATA/mysql" "$installed/mysql"
+                  cli="$installed/journaldock-cli.exe"
+                  "$cli" --restore "$(cygpath -w "$RUNNER_TEMP/backup.zip")" --yes
+                  "$cli" --start
+                  DATA=$installed bash .github/scripts/package.sh show | diff "$RUNNER_TEMP/expected.txt" -
+                  "$installed/JournalDock.exe" &
+                  sleep 5
+
+                  "$installed/unins000.exe" "${silent[@]}"
+                  for _ in $(seq 60); do [ -e "$installed/unins000.exe" ] || break; sleep 1; done
+                  ls -a "$installed"
+                  test ! -e "$installed/JournalDock.exe"
+                  test ! -e "$installed/mysql"
+                  test -e "$installed/data/mysql"
+                  test -e "$installed/data/config/secrets.toml"
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: package-${{ matrix.os }}
+                  path: dist/JournalDock-*
+                  retention-days: 7
+                  if-no-files-found: error
+
+            - name: Show logs
+              if: failure()
+              run: |
+                  cat setup.log || true
+                  if [ "$RUNNER_OS" = Linux ]; then sudo journalctl --no-pager -n 100 -u journaldock || true; fi
+                  for folder in "$DATA" /c/JournalDock; do tail -n 50 "$folder"/data/logs/*.log "$folder"/data/mysql/*.err || true; done
+
+    moved:
+        name: Move data (${{ matrix.from }} to ${{ matrix.os }})
+        needs: portable
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { from: windows-2022, os: ubuntu-22.04 }
+                    - { from: windows-2022, os: macos-15 }
+                    - { from: ubuntu-22.04, os: windows-2022 }
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/download-artifact@v8
+              with:
+                  name: package-${{ matrix.os }}
+                  path: package
+
+            - uses: actions/download-artifact@v8
+              with:
+                  name: backup-${{ matrix.from }}
+                  path: backup
+
+            - name: Unpack the package
+              run: bash .github/scripts/package.sh unpack package
+
+            - name: Restore the backup and compare the data
+              run: |
+                  "$CLI" --restore backup/backup.zip --yes
+                  "$CLI" --start
+                  bash .github/scripts/package.sh visit
+                  bash .github/scripts/package.sh show | diff backup/expected.txt -
+                  "$CLI" --stop
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check

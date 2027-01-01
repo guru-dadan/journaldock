@@ -24,7 +24,7 @@ jobs:
     packages:
         name: Packages
         needs: version
-        uses: ./.github/workflows/ci.yml
+        uses: ./.github/workflows/packages.yml
 
     publish:
         name: Publish
