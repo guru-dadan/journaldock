@@ -4,16 +4,31 @@
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
 version: 2
+# One pull request per ecosystem each month. Security updates still arrive right away.
 updates:
     - package-ecosystem: 'cargo'
       directory: '/'
       schedule:
-          interval: 'weekly'
+          interval: 'monthly'
+      groups:
+          cargo:
+              applies-to: version-updates
+              patterns: ['*']
+
     - package-ecosystem: 'npm'
       directory: '/'
       schedule:
-          interval: 'weekly'
+          interval: 'monthly'
+      groups:
+          npm:
+              applies-to: version-updates
+              patterns: ['*']
+
     - package-ecosystem: 'github-actions'
       directory: '/'
       schedule:
-          interval: 'weekly'
+          interval: 'monthly'
+      groups:
+          github-actions:
+              applies-to: version-updates
+              patterns: ['*']
