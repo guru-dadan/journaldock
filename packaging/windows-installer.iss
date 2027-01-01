@@ -51,6 +51,7 @@ Type: filesandordirs; Name: "{app}\mysql"
 Type: filesandordirs; Name: "{app}\app"
 
 [Code]
+// A line must not start with #13, because Inno Setup would read it as one of its own directives.
 var
   RemoveData: Boolean;
 
@@ -140,8 +141,8 @@ begin
   end;
 
   if DirExists(ExpandConstant('{app}\data')) then
-    RemoveData := SuppressibleMsgBox('Also delete all journals, manuscripts, settings, and the backups in this folder?' +
-      #13#10#13#10 + ExpandConstant('{app}\data') + #13#10#13#10 + 'This cannot be undone. Choose No to keep them.',
+    RemoveData := SuppressibleMsgBox('Also delete all journals, manuscripts, settings, and the backups in this folder?' + #13#10#13#10 +
+      ExpandConstant('{app}\data') + #13#10#13#10 + 'This cannot be undone. Choose No to keep them.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 end;
 
