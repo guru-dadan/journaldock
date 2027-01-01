@@ -1,0 +1,13 @@
+[package]
+name = "journaldock-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[[bin]]
+name = "journaldock"
+path = "src/main.rs"
+
+[dependencies]
+journaldock-launcher = { path = "../core" }

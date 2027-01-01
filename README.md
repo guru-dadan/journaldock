@@ -2,7 +2,7 @@
 
 Sistem pengelolaan jurnal ilmiah seperti Open Journal Systems, dikemas portabel seperti XAMPP untuk Windows, macOS, dan Ubuntu Server.
 
-**Status: perencanaan.** Belum ada aplikasi yang dapat diunduh.
+**Status: pembuktian teknis (Fase 0).** Belum ada aplikasi yang dapat diunduh.
 
 - [Roadmap](ROADMAP.md)
 - [Dokumentasi](docs/README.md)

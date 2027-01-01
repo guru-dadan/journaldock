@@ -1,6 +1,6 @@
 # Arsitektur
 
-> Ini rancangan. Belum ada kode aplikasinya.
+> Server, inti peluncur, dan CLI minimal sudah ada. Panel dan pembaruan masih rancangan.
 
 ## Isi paket
 

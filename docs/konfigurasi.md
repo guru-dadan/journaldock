@@ -1,6 +1,6 @@
 # Konfigurasi
 
-> Ini rancangan. Belum ada kode aplikasinya.
+> Yang sudah berlaku: `port` di `[app]`, serta `port` dan `memory` di `[database]`. Pengaturan lain masih rancangan dan ditolak bila ditulis.
 
 Semua pengaturan pemasangan ada di `data/config/`. Folder ini berada di `data/`, jadi tidak tertimpa saat pembaruan dan ikut dicadangkan.
 

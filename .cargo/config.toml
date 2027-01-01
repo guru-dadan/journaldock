@@ -1,0 +1,5 @@
+include = [{ path = "config.local.toml", optional = true }]
+
+# The package must run on a clean Windows, without the Visual C++ runtime installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

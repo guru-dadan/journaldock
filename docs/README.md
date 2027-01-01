@@ -4,7 +4,7 @@ Folder ini memuat dokumentasi seluruh aplikasi. Urutan pengerjaannya ada di [ROA
 
 ## Rancangan sistem
 
-Sudah ditulis, tetapi aplikasinya belum dibuat. Setiap halaman diperbarui bersama kodenya.
+Sebagian besar masih rancangan. Catatan di awal tiap halaman menyebutkan bagian yang sudah berjalan.
 
 - [Kebutuhan sistem](kebutuhan-sistem.md): Windows, macOS, Ubuntu, dan komputer lama
 - [Arsitektur](arsitektur.md): isi paket, teknologi, keputusan utama
@@ -33,4 +33,7 @@ Ditulis bersama fiturnya, supaya isinya sesuai aplikasi yang sebenarnya.
 
 ## Panduan pengembang
 
-Menyiapkan lingkungan, membangun paket, dan membuat rilis ditulis pada Fase 0 sampai 2. Keputusan teknis dicatat di `docs/adr/`.
+- [Menyiapkan lingkungan, membuat paket, dan tes](pengembangan.md)
+- [Keputusan 0001: MySQL portabel](adr/0001-mysql-portabel.md)
+
+Panduan membuat rilis ditulis pada Fase 2.

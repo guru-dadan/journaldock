@@ -1,6 +1,6 @@
 # Database
 
-> Ini rancangan. Belum ada kode aplikasinya.
+> Database bawaan sudah berjalan di Windows. Panel, tombol, dan MySQL di server lain masih rancangan.
 
 JournalDock memakai MySQL. Ada dua cara menyediakannya.
 
@@ -14,11 +14,13 @@ JournalDock memakai MySQL. Ada dua cara menyediakannya.
 
 ## Database bawaan
 
-| Sumber MySQL 9.7.0 | Ukuran unduhan |
+| Sumber MySQL 9.7.4.1 | Ukuran unduhan |
 | --- | --- |
-| Windows, ZIP resmi | 340 MB |
-| macOS, paket resmi | 177 MB (Apple Silicon), 181 MB (Intel) |
-| Linux, paket minimal resmi | 83 MB |
+| Windows, ZIP resmi | 344 MB |
+| macOS, paket resmi | 174 MB (Apple Silicon), 182 MB (Intel, versi 9.7.4) |
+| Linux, paket minimal resmi | 88 MB |
+
+Mac Intel memakai 9.7.4, karena Oracle tidak menyediakan tambalan keamanan 9.7.4.1 untuknya.
 
 - Unduhan selalu langsung dari server resmi MySQL. Versi dan SHA-256 yang diterima sudah ditetapkan di dalam rilis JournalDock.
 - Unduhan dapat dilanjutkan bila terputus. Setelah diekstrak, berkas debug dibuang.

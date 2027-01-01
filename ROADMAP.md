@@ -39,6 +39,7 @@ Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/kebutuhan-sis
 | MySQL 9.7 tidak berjalan di sistem lama yang masih didukung Rust | Di komputer lama, pakai MySQL di server lain; lihat [kebutuhan sistem](docs/kebutuhan-sistem.md) |
 | Belum ada Mac maupun penguji Mac | Tes otomatis dan tangkapan layar panel di GitHub Actions; paket macOS diberi label beta sampai dicoba orang di Mac sungguhan |
 | Tiga sistem dan dua jenis prosesor Mac memperbanyak pengujian | Satu inti bersama, tes otomatis di ketiga sistem sejak Fase 0 |
+| Oracle tidak lagi menyediakan tambalan keamanan MySQL terbaru untuk Mac Intel (terakhir 9.7.4) | Pakai 9.7.4 sementara, atau MySQL di server lain; tinjau dukungan Mac Intel sebelum 1.0 |
 | Mesin Mac Intel di GitHub Actions dihentikan sekitar akhir 2027 | Paket Intel tetap dibangun dari mesin Apple Silicon; pengujiannya pindah ke Mac Intel sungguhan atau sewaan. Siapkan sebelum mesin itu dihentikan |
 | Windows SmartScreen atau antivirus memblokir `.exe` tanpa tanda tangan | Tanda tangan kode sebelum rilis umum; terbitkan checksum |
 | Lisensi: MySQL Community memakai GPLv2, JournalDock memakai Apache 2.0 | MySQL diunduh pengguna dari server resmi dan berjalan sebagai program terpisah; kita tidak membagikan ulang |
@@ -48,30 +49,30 @@ Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/kebutuhan-sis
 
 Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
 
-- [ ] Buat kerangka Laravel Rust dengan fitur `database-mysql`, menggantikan PostgreSQL bawaannya
-- [ ] Ganti `.gitignore` Visual Studio dengan versi kerangka; pertahankan pengecualian `AGENTS.md`, `CLAUDE.md`, `.agents/`, dan `.claude/`
+- [x] Buat kerangka Laravel Rust dengan fitur `database-mysql`, menggantikan PostgreSQL bawaannya
+- [x] Ganti `.gitignore` Visual Studio dengan versi kerangka; pertahankan pengecualian `AGENTS.md`, `CLAUDE.md`, `.agents/`, dan `.claude/`
 - [ ] Siapkan Node versi yang didukung untuk build (`^22.18`, `^24.11`, atau `>=26`)
-- [ ] Tetapkan rilis MySQL 9.7 terbaru beserta SHA-256 untuk Windows, macOS, dan Linux
+- [x] Tetapkan rilis MySQL 9.7 terbaru beserta SHA-256 untuk Windows, macOS, dan Linux
 - [ ] Inti bersama: unduh dan periksa MySQL, siapkan database, jalankan dan hentikan semua proses
-- [ ] CLI minimal di atas inti itu: `--install`, `--start`, `--stop`, `--status`
+- [x] CLI minimal di atas inti itu: `--install`, `--start`, `--stop`, `--status`
 - [ ] Skrip yang menghasilkan paket Windows, macOS, dan Linux
 - [ ] CI mengompilasi dan menjalankan tes di ketiga sistem
 - [ ] Pilih pustaka panel yang berjalan di Windows dan macOS, termasuk ikon tray dan menu bar
-- [ ] Ukur pemakaian memori dan tetapkan pengaturan MySQL hemat memori
+- [x] Ukur pemakaian memori dan tetapkan pengaturan MySQL hemat memori
 - [ ] Uji teknis:
-  - [ ] Kerangka berjalan penuh di MySQL 9.7: migrasi, antrean, sesi, workflow, full-text
+  - [x] Kerangka berjalan penuh di MySQL 9.7: migrasi, antrean, sesi, workflow, full-text
   - [ ] macOS di mesin GitHub Actions, Apple Silicon dan Intel: pasang, jalankan, hentikan, dan pindahkan data
   - [ ] Ubuntu Server LTS bersih, berjalan sebagai layanan systemd
   - [ ] Windows bersih tanpa Visual C++ Redistributable dan tanpa hak administrator
   - [ ] Windows 10, dan komputer virtual dengan RAM 2 GB
   - [ ] Ubuntu 20.04 dan 22.04
-  - [ ] Path dengan spasi dan huruf non-ASCII
-  - [ ] Folder dipindah ke drive lain, lalu dibuka lagi
+  - [x] Path dengan spasi dan huruf non-ASCII
+  - [x] Folder dipindah ke drive lain, lalu dibuka lagi
   - [ ] Berjalan bersamaan dengan XAMPP atau Laragon
-  - [ ] Proses dimatikan paksa, lalu dibuka lagi tanpa kehilangan data
+  - [x] Proses dimatikan paksa, lalu dibuka lagi tanpa kehilangan data
   - [ ] Terhubung ke MySQL di komputer lain lewat TLS
   - [ ] Cadangkan dan pulihkan database tanpa `mysqldump`
-  - [ ] Folder `data/` terpisah dari `app/`
+  - [x] Folder `data/` terpisah dari `app/`
   - [ ] Tulis, baca, dan unduh berkas di folder jaringan, MinIO, R2, dan Google Cloud Storage
 
 **Selesai bila** di Windows, macOS, dan Ubuntu yang bersih, halaman JournalDock muncul tanpa memasang apa pun secara manual.

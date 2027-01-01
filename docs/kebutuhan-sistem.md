@@ -31,4 +31,5 @@ Target yang diuji pada Fase 0:
 
 - Berjalan di komputer dengan RAM 2 GB, disarankan 4 GB.
 - MySQL bawaan memakai pengaturan hemat memori, dan dapat dinaikkan di [konfigurasi](konfigurasi.md).
-- Ukuran disk setelah terpasang dicantumkan setelah diukur.
+- Di Windows, hasil ukur tanpa beban: memori sekitar 220 MB untuk semua proses, dan disk sekitar 530 MB setelah terpasang.
+- Di Windows, folder dengan huruf di luar A-Z dapat ditolak pada sebagian drive. Bila terjadi, JournalDock menjelaskan cara mengatasinya.
