@@ -71,7 +71,7 @@ export component Panel inherits Window {
     callback change-password(string);
 
     title: "JournalDock";
-    icon: @image-url("../assets/icon.png");
+    icon: @image-url("../../../assets/icon.png");
     min-width: 460px;
     preferred-width: 460px;
     min-height: 440px;
@@ -84,7 +84,7 @@ export component Panel inherits Window {
         HorizontalLayout {
             spacing: 12px;
             Image {
-                source: @image-url("../assets/tray.png");
+                source: @image-url("../../../assets/tray.png");
                 width: 40px;
                 height: 40px;
             }
@@ -334,7 +334,7 @@ export component Tray inherits SystemTrayIcon {
     callback stop();
     callback quit();
 
-    icon: @image-url("../assets/tray.png");
+    icon: @image-url("../../../assets/tray.png");
     tooltip: "JournalDock";
     clicked => { root.show-panel(); }
 

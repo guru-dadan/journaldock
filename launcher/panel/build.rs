@@ -12,9 +12,9 @@ fn main() {
     }
 
     if system == "windows" {
-        println!("cargo:rerun-if-changed=assets/icon.ico");
+        println!("cargo:rerun-if-changed=../../assets/icon.ico");
         if let Err(error) = winresource::WindowsResource::new()
-            .set_icon("assets/icon.ico")
+            .set_icon("../../assets/icon.ico")
             .set("ProductName", "JournalDock")
             .set("FileDescription", "JournalDock")
             .compile()

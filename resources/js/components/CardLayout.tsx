@@ -15,7 +15,10 @@ export function CardLayout({ title, intro, step, children }: Props) {
     return (
         <main className="mx-auto max-w-lg px-4 py-12">
             <Head title={title} />
-            <p className="font-semibold">JournalDock</p>
+            <p className="flex items-center gap-2 font-semibold">
+                <img src="/logo.svg" alt="" width="32" height="32" />
+                JournalDock
+            </p>
             <div className="mt-4 rounded-lg border border-stone-200 bg-white p-6">
                 {step && <p className="text-sm text-stone-700">{step}</p>}
                 <h1 className="text-2xl font-semibold">{title}</h1>

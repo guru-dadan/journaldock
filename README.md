@@ -1,3 +1,5 @@
+![JournalDock: scholarly journals, all in one folder](assets/banner.svg)
+
 # JournalDock
 
 A scholarly journal management system like Open Journal Systems, packaged to be portable like XAMPP: the application, its database, settings, and data live together in one folder and start together. For Windows, macOS, and Ubuntu Server.

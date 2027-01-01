@@ -78,7 +78,7 @@ function finishBundle() {
             [size, `icon_${size}x${size}.png`],
             [size * 2, `icon_${size}x${size}@2x.png`],
         ]) {
-            const source = path.join(root, 'launcher/panel/assets/icon.png');
+            const source = path.join(root, 'assets/icon.png');
             run('sips', '-z', String(pixels), String(pixels), source, '--out', path.join(icons, name));
         }
     }
