@@ -1,0 +1,65 @@
+name: Release
+
+# A version tag publishes a test version. Running it by hand only builds and tests the packages.
+on:
+    push:
+        tags: ['v*']
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    version:
+        name: Check the version
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Compare the tag with the programs
+              run: |
+                  if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; fi
+                  node packaging/version.mjs ${tag:+"$tag"}
+
+    packages:
+        name: Packages
+        needs: version
+        uses: ./.github/workflows/ci.yml
+        with:
+            upload: true
+
+    publish:
+        name: Publish
+        needs: packages
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            id-token: write
+            attestations: write
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/download-artifact@v8
+              with:
+                  path: files
+                  pattern: package-*
+                  merge-multiple: true
+
+            - name: List the checksums
+              working-directory: files
+              run: |
+                  test "$(ls | wc -l)" -eq 4
+                  sha256sum * | tee ../SHA256SUMS
+                  mv ../SHA256SUMS .
+
+            - uses: actions/attest-build-provenance@v4
+              with:
+                  subject-path: files/JournalDock-*
+
+            - name: Publish the test version
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release create "$GITHUB_REF_NAME" files/* --verify-tag --prerelease \
+                      --title "JournalDock ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md

@@ -1,14 +1,14 @@
 # Roadmap JournalDock
 
-JournalDock adalah sistem pengelolaan jurnal ilmiah seperti Open Journal Systems (OJS), tetapi dikemas seperti XAMPP: **unduh, unzip, buka, lalu berjalan.** Basis data diunduh dengan satu klik dari panel. Di Ubuntu Server cukup satu perintah.
+JournalDock adalah sistem pengelolaan jurnal ilmiah seperti Open Journal Systems (OJS), tetapi dikemas portabel seperti XAMPP atau Laragon: **seluruh ekosistemnya (aplikasi, database, pengaturan, dan data) terpusat di satu folder dan sekali jalan.** Portabel di sini bukan berarti tanpa instalasi; installer boleh ada. Basis data diunduh dengan satu klik dari panel. Di Ubuntu Server cukup satu perintah.
 
 Status: **perencanaan, belum ada kode aplikasi.** Terakhir diperbarui 1 Januari 2027.
 
 Fase diurutkan berdasarkan ketergantungan, bukan tanggal. Sebuah fase selesai bila semua kriteria selesainya terpenuhi.
 
-## Janji produk
+## Tujuan produk
 
-1. **Windows:** ekstrak ZIP kecil, buka `JournalDock.exe`, klik **Unduh database**, lalu **Jalankan**.
+1. **Windows:** seperti Laragon. Pasang lewat installer (atau ekstrak ZIP), buka `JournalDock.exe`, lalu klik **Jalankan** sekali. MySQL diunduh, database disiapkan, aplikasi dinyalakan, dan browser dibuka secara otomatis.
 2. **macOS:** buka `JournalDock.app`, lalu langkahnya sama. Tersedia untuk Apple Silicon dan Intel.
 3. **Ubuntu Server:** `journaldock --install` untuk memasang dan `journaldock --update` untuk memperbarui.
 4. Tidak perlu memasang PHP, Node, Composer, atau web server. Di Windows dan macOS tidak perlu hak administrator.
@@ -17,7 +17,7 @@ Fase diurutkan berdasarkan ketergantungan, bukan tanggal. Sebuah fase selesai bi
 7. Semua pengaturan dapat diubah dari panel, CLI, atau berkas di folder `config`. Port dapat diganti, dan bentrokan port dijelaskan, bukan hanya gagal.
 8. Pembaruan diperiksa keasliannya, mencadangkan data lebih dulu, dan dapat dikembalikan.
 
-Setiap fitur yang melanggar salah satu janji ini ditolak atau dirancang ulang.
+Fitur yang bertentangan dengan tujuan ini dibahas dulu dengan pemilik proyek.
 
 ## Rancangan
 
@@ -47,7 +47,7 @@ Rinciannya ada di [docs/](docs/README.md): [kebutuhan sistem](docs/system-requir
 
 ## Fase 0: Pembuktian portabel
 
-Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
+Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 
 - [x] Buat kerangka Laravel Rust dengan fitur `database-mysql`, menggantikan PostgreSQL bawaannya
 - [x] Ganti `.gitignore` Visual Studio dengan versi kerangka; pertahankan pengecualian `AGENTS.md`, `CLAUDE.md`, `.agents/`, dan `.claude/`
@@ -82,14 +82,15 @@ Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
 ## Fase 1: Panel, CLI, dan penyiapan
 
 - [ ] Panel status di Windows dan macOS, dengan ikon tray atau menu bar, sesuai [rancangan](docs/panel-and-cli.md)
-- [ ] Tombol Unduh database dengan kemajuan, lanjutkan, batal, dan pilih berkas
+- [ ] Sekali klik **Jalankan** seperti Laragon: unduh MySQL bila belum ada, siapkan database, nyalakan semuanya, lalu buka browser. Kemajuan terlihat, dapat dibatalkan dan dilanjutkan, dan berkas MySQL dapat dipilih sendiri
+- [ ] Installer Windows: pilih folder, pintasan, dan uninstaller yang bertanya sebelum menyentuh data. Isinya sama dengan ZIP, tanpa MySQL
 - [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
 - [ ] Periksa bentrokan port dan ganti port dari panel maupun CLI
 - [ ] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
 - [ ] CLI lengkap dan layanan systemd di Ubuntu
 - [ ] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
-- [ ] Cadangkan dan pulihkan dari panel maupun CLI, termasuk antarsistem operasi
+- [ ] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
 - [ ] Tangkapan layar panel macOS dari GitHub Actions di setiap perubahan
 - [ ] Pesan galat yang dapat dipahami orang awam
 
@@ -98,11 +99,12 @@ Belum ada fitur jurnal. Tujuannya membuktikan janji produk dapat ditepati.
 ## Fase 2: Pembaruan dan rilis otomatis
 
 - [ ] CI: format, Clippy, tes dengan MySQL 9.7, pemeriksaan frontend
-- [ ] Rilis lewat tag: paket Windows, macOS, dan Linux, manifest, SHA-256
+- [ ] Workflow rilis percobaan lewat tag (pra-rilis, tanpa manifest): paket keempat sistem, SHA-256, dan bukti asal build. Sudah ditulis di `release.yml`; centang setelah rilis pertama berhasil
+- [ ] Rilis penuh lewat tag, dengan manifest bertanda tangan
 - [ ] Paket macOS dengan tanda tangan ad-hoc; pengesahan Apple menyusul bila akunnya ada
 - [ ] Penandatanganan manifest dan prosedur penyimpanan kunci
 - [ ] Bukti asal build lewat GitHub artifact attestations (gratis untuk repo publik), sebagai lapisan tambahan
-- [ ] Periksa dan pasang pembaruan dari panel dan `--update`
+- [ ] Tombol **Perbarui** di panel dan `--update`, yang mengambil rilis dari GitHub
 - [ ] Cadangan otomatis, uji setelah pembaruan, dan rollback otomatis
 - [ ] Rollback manual lewat tombol dan `--rollback`
 - [ ] Panel dapat memperbarui dirinya sendiri di Windows dan macOS
@@ -232,6 +234,9 @@ Yang ditiru adalah alur kerjanya, bukan kodenya. OJS berlisensi GPL-3.0 dan Jane
 
 | Hal | Keputusan |
 | --- | --- |
+| Arti portabel | Seluruh ekosistem di satu folder dan sekali jalan, seperti XAMPP atau Laragon; bukan berarti tanpa instalasi |
+| Paket Windows | Installer sebagai pilihan utama, ZIP sebagai pilihan lain; MySQL diunduh pengguna saat pertama dijalankan |
+| Nomor versi | Mulai dari 0.0.1, tanpa akhiran seperti alpha atau beta |
 | Sumber MySQL | Server resmi MySQL |
 | MySQL di server lain | Hanya 9.7 ke atas |
 | Sistem operasi minimum | Serendah yang dimungkinkan Rust dan MySQL |

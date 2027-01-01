@@ -1,6 +1,6 @@
 # 0001: Running MySQL 9.7 as a portable program
 
-Date: 1 January 2027. Status: accepted. The Windows run in CI is still open.
+Date: 1 January 2027. Status: accepted.
 
 ## Decision
 
@@ -40,7 +40,7 @@ Measured on Windows 11 just after starting, without load.
 | Ubuntu 22.04, GitHub Actions | Passed: install, start, application tests, and clean stop |
 | macOS 15 Apple Silicon, GitHub Actions | Passed: install, start, application tests, and clean stop |
 | macOS 15 Intel, GitHub Actions | Passed: install, start, application tests, and clean stop |
-| Windows Server 2022, GitHub Actions | Failed while installing or starting, with short 8.3 names. Not run again yet with the link |
+| Windows Server 2022, GitHub Actions | Passed with the link: install, start, application tests, and clean stop. Failed before, with short 8.3 names |
 
 On Windows 11 this covers: downloading from the official server, paths with spaces and non-ASCII letters, moving the folder to another drive, `data/` apart from the program, port conflicts, killing the launcher or MySQL, and migrations, queues, sessions, workflows, and full-text search. It all ran next to another active MySQL.
 

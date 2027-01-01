@@ -1,6 +1,6 @@
 # JournalDock
 
-A scholarly journal management system like Open Journal Systems, packaged to be portable like XAMPP: unzip, open, run. For Windows, macOS, and Ubuntu Server.
+A scholarly journal management system like Open Journal Systems, packaged to be portable like XAMPP: the application, its database, settings, and data live together in one folder and start together. For Windows, macOS, and Ubuntu Server.
 
 **Status: technical proof (Phase 0).** The portable package installs and runs, but there are no journal features yet, and there is no download. You can build it from source and help us test it.
 

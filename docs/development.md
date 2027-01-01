@@ -36,3 +36,22 @@ Inside the package folder:
 
 - `cargo test -p journaldock-launcher` doesn't need a database.
 - `cargo test` needs MySQL 9.7 and a `DATABASE_URL` that points to an existing database used only for tests. Its user must be allowed to create databases.
+
+## Releasing a test version
+
+Releases are built by [release.yml](../.github/workflows/release.yml), which reuses the CI jobs. The archives that get published are the ones that were unpacked, started, and tested on all four systems.
+
+1. Set the same version in `Cargo.toml`, `launcher/core/Cargo.toml`, and `launcher/cli/Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and merge it into `main`.
+2. To try the packages first, run the **Release** workflow by hand from the Actions tab. It keeps the archives with that run and publishes nothing.
+3. Push a tag with the same version:
+
+    ```sh
+    git tag v0.0.1
+    git push origin v0.0.1
+    ```
+
+If every system passes, the workflow publishes a GitHub pre-release with the archives, `SHA256SUMS`, and a build attestation. Its text comes from [release-notes.md](../packaging/release-notes.md). Never reuse a tag that has been published; raise the version instead.
+
+Signed manifests and updates are planned in [Backup and updates](backup-and-updates.md).
+
+To make the same archive on your own computer, run `node packaging/archive.mjs` after building a package. It refuses a folder that has already been installed, because that holds passwords.

@@ -6,6 +6,21 @@
 
 The panel opens from the tray icon on Windows or the menu bar icon on macOS. Its contents are the same on both. Closing the window doesn't stop JournalDock; **Quit** in the icon's menu stops everything.
 
+### First use
+
+One click is enough, like in Laragon. **Start** does everything that is still missing, in this order:
+
+1. Download MySQL from the official server and check it. Progress is shown, and the download can be cancelled and continued later.
+2. Prepare the database with its own random passwords.
+3. Start the database, the application, and the background workers.
+4. Open the browser.
+
+Later, **Start** only does steps 3 and 4. Someone without internet can choose a MySQL file that was already downloaded.
+
+On Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL. The installer asks for a folder, adds shortcuts, and puts everything in that one folder. The uninstaller asks before it touches any data.
+
+### Contents
+
 | Row | Shows | Buttons |
 | --- | --- | --- |
 | Database | Not downloaded, stopped, running, or error; version and port | Download, Start, Stop, Use another server |
