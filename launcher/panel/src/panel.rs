@@ -382,6 +382,11 @@ impl App {
             self.language.translate("Not downloaded yet")
         };
         let application = describe(status.application, config.as_ref().map(|config| config.app.port));
+        let workers = if status.workers {
+            self.language.translate("Running")
+        } else {
+            self.language.translate("Stopped")
+        };
         let stage = match (busy, status.supervisor) {
             (true, _) => Stage::Working,
             (false, true) => Stage::Running,
@@ -394,6 +399,8 @@ impl App {
             window.set_database_good(status.database);
             window.set_application(application.into());
             window.set_application_good(status.application);
+            window.set_workers(workers.into());
+            window.set_workers_good(status.workers);
             window.set_stage(stage);
         });
         let _ = self.tray.upgrade_in_event_loop(move |tray| tray.set_stage(stage));

@@ -1,10 +1,13 @@
+#[cfg(target_os = "linux")]
+mod service;
+
 use std::env;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use journaldock_launcher::config::Config;
+use journaldock_launcher::config::{Config, Secrets};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::process::INTERRUPT_ARGUMENT;
 use journaldock_launcher::{Error, Result, Step, server, supervisor};
@@ -14,8 +17,10 @@ const HELP: &str = "JournalDock
   --install [--mysql-file FILE]     Install the database and prepare the data
   --start                           Start in the background
   --stop                            Stop
+  --restart                         Stop and start again, for example after changing the settings
   --quit                            Stop, and close the panel too
   --status                          Show the status
+  --check-config                    Check the configuration files
   --set-port PORT                   Change the port of the application
   --set-db-port PORT                Change the port of the database
   --backup [FILE]                   Save the database, files, and settings in one ZIP file
@@ -23,6 +28,11 @@ const HELP: &str = "JournalDock
   --reset-password EMAIL            Show a link for choosing a new password
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version";
+
+#[cfg(target_os = "linux")]
+const SERVICE_HELP: &str = "
+  sudo journaldock --install        Also start JournalDock with the computer
+  sudo journaldock --remove-service Undo that, and keep the program and its data";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
@@ -40,11 +50,29 @@ fn main() -> ExitCode {
     #[cfg(not(windows))]
     let _ = INTERRUPT_ARGUMENT;
 
+    #[cfg(target_os = "linux")]
+    match service::handle(&first, &arguments) {
+        Ok(None) => {}
+        Ok(Some(code)) => return code,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    }
+
     let result = match (first.as_str(), arguments.len()) {
         ("--install", 1) => install(None),
         ("--install", 3) if arguments[1] == "--mysql-file" => install(Some(PathBuf::from(&arguments[2]))),
         ("--start", 1) => start(),
         ("--stop", 1) => stop(),
+        ("--restart", 1) => restart(),
+        ("--check-config", 1) => check_config(),
+        #[cfg(target_os = "linux")]
+        (service::SHOW_ADDRESS, 1) => Paths::discover().and_then(|paths| {
+            let config = Config::load(&paths)?;
+            println!("JournalDock is running at {}", server::url(&config));
+            show_setup(&paths, &config)
+        }),
         ("--quit", 1) => Paths::discover().and_then(|paths| supervisor::quit(&paths)),
         ("--status", 1) => return status(),
         ("--run", 1) => run(),
@@ -61,6 +89,8 @@ fn main() -> ExitCode {
         }
         ("" | "--help", _) => {
             println!("{HELP}");
+            #[cfg(target_os = "linux")]
+            println!("{SERVICE_HELP}");
             Ok(())
         }
         _ => Err(Error::Message(format!("Unknown command.\n\n{HELP}"))),
@@ -80,6 +110,8 @@ fn install(package: Option<PathBuf>) -> Result<()> {
     supervisor::install(&Paths::discover()?, package.as_deref(), &mut progress())?;
 
     println!("The database is ready.");
+    #[cfg(target_os = "linux")]
+    service::show_hint();
     Ok(())
 }
 
@@ -111,7 +143,8 @@ fn back_up(target: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn restore(file: &Path, agreed: bool) -> Result<()> {
+/// Ask before all data is replaced, unless the user agreed already.
+fn confirm_restore(agreed: bool) -> Result<()> {
     if !agreed {
         if !std::io::stdin().is_terminal() {
             return Err(Error::Message("Add --yes to replace all current data.".into()));
@@ -123,6 +156,12 @@ fn restore(file: &Path, agreed: bool) -> Result<()> {
             return Err(Error::Cancelled);
         }
     }
+
+    Ok(())
+}
+
+fn restore(file: &Path, agreed: bool) -> Result<()> {
+    confirm_restore(agreed)?;
 
     let before = supervisor::restore(&Paths::discover()?, file, &mut progress())?;
     println!("The backup has been restored.");
@@ -175,6 +214,21 @@ fn start() -> Result<()> {
     let config = supervisor::start_in_background(&paths)?;
     println!("JournalDock is running at {}", server::url(&config));
     show_setup(&paths, &config)
+}
+
+fn restart() -> Result<()> {
+    let paths = Paths::discover()?;
+    let config = supervisor::restart(&paths)?;
+    println!("JournalDock is running at {}", server::url(&config));
+    show_setup(&paths, &config)
+}
+
+fn check_config() -> Result<()> {
+    let paths = Paths::discover()?;
+    Config::load(&paths)?;
+    Secrets::load(&paths)?;
+    println!("The configuration is correct.");
+    Ok(())
 }
 
 fn show_setup(paths: &Paths, config: &Config) -> Result<()> {
@@ -255,8 +309,9 @@ fn status() -> ExitCode {
         word(status.application),
         port(config.as_ref().map(|config| config.app.port))
     );
+    println!("Workers     : {}", word(status.workers));
 
-    if status.database && status.application {
+    if status.all_running() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

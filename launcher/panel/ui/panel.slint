@@ -24,7 +24,7 @@ component Row inherits HorizontalLayout {
     }
     Text {
         text: root.name;
-        width: 110px;
+        width: 160px;
         vertical-alignment: center;
     }
     Text {
@@ -43,6 +43,8 @@ export component Panel inherits Window {
     in property <bool> database-good;
     in property <string> application;
     in property <bool> application-good;
+    in property <string> workers;
+    in property <bool> workers-good;
     in property <string> doing;
     in property <bool> cancellable;
     // Negative while there is nothing to measure.
@@ -107,6 +109,11 @@ export component Panel inherits Window {
                     name: Words.t("Application");
                     value: root.application;
                     good: root.application-good;
+                }
+                Row {
+                    name: Words.t("Background workers");
+                    value: root.workers;
+                    good: root.workers-good;
                 }
             }
 

@@ -1,4 +1,4 @@
-name: CI
+name: Build CI
 
 on:
     push:
@@ -138,6 +138,10 @@ jobs:
                   "$CLI" --stop
                   if grep 'was killed' "$DATA/data/logs/journaldock.log"; then exit 1; fi
 
+            - name: Run as a service on Ubuntu
+              if: runner.os == 'Linux'
+              run: bash .github/scripts/service.sh
+
             - name: Install and uninstall on Windows
               if: runner.os == 'Windows'
               env:
@@ -179,6 +183,7 @@ jobs:
               if: failure()
               run: |
                   cat setup.log || true
+                  if [ "$RUNNER_OS" = Linux ]; then sudo journalctl --no-pager -n 100 -u journaldock || true; fi
                   for folder in "$DATA" /c/JournalDock; do tail -n 50 "$folder"/data/logs/*.log "$folder"/data/mysql/*.err || true; done
 
     moved:

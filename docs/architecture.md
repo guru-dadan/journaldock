@@ -6,8 +6,8 @@
 
 ```text
 JournalDock/
-├── JournalDock.exe      Panel and tray icon (Windows)
-├── journaldock-cli.exe  CLI command (journaldock on Ubuntu)
+├── JournalDock.exe      Panel and tray icon; see the names on other systems below
+├── journaldock-cli.exe  Command for the terminal
 ├── app/                 JournalDock server, templates, assets, translations
 ├── docs/                Documentation, readable offline
 ├── licenses/            Component licenses
@@ -22,14 +22,27 @@ JournalDock/
     └── logs/
 ```
 
+### Program names
+
+| System | Panel | Command |
+| --- | --- | --- |
+| Windows | `JournalDock.exe` | `journaldock-cli.exe` |
+| macOS | `JournalDock.app` | `journaldock-cli`, inside the `.app` |
+| Ubuntu Desktop | `journaldock-gui` (*planned*) | `journaldock` |
+| Ubuntu Server | None | `journaldock` |
+
+- On Windows and macOS, people look for "JournalDock" and click it, so the panel has that name. Those systems usually treat `journaldock` and `JournalDock` as the same file, so the command needs another name.
+- Ubuntu tells them apart, and the command came first there, so the panel gets the longer name.
+- Ubuntu Desktop and Server will use the same package. A server simply doesn't use `journaldock-gui`.
+
 ### Differences between systems
 
 | | Windows | macOS | Ubuntu Server |
 | --- | --- | --- | --- |
-| Package | ZIP | ZIP with `JournalDock.app`, one per processor type | `tar.gz` |
+| Package | Installer, or a ZIP with the same contents | `.dmg` with `JournalDock.app`, one per processor type | `tar.gz` |
 | Interface | Panel and tray icon | Panel and menu bar icon | CLI |
-| Location of `data/` and `mysql/` | Inside the JournalDock folder | `~/Library/Application Support/JournalDock/` | Chosen during `--install` |
-| Start with the computer | Option in the panel | Option in the panel | systemd |
+| Location of `data/` and `mysql/` | Inside the JournalDock folder | `~/Library/Application Support/JournalDock/` | Inside the JournalDock folder |
+| Start with the computer | *Planned:* option in the panel | *Planned:* option in the panel | systemd, after `sudo ./journaldock --install` |
 
 On macOS, data is kept outside the application. Changing the contents of an `.app` breaks its signature, and macOS may run a downloaded application from a temporary, read-only location. Moving a journal on macOS therefore means moving the data folder or using a backup.
 
@@ -45,7 +58,7 @@ On macOS, data is kept outside the application. Changing the contents of an `.ap
 | Queue, cache, sessions | Stored in MySQL | No Redis needed |
 | Search | MySQL full-text | No Meilisearch needed |
 | Files | `data/files/`, or another folder, NAS, S3, R2, or GCS | Easy to start with, can grow later |
-| Operating systems | 64-bit Windows, macOS (Apple Silicon and Intel), and 64-bit Ubuntu Server | Panel on Windows and macOS, CLI on all |
+| Operating systems | 64-bit Windows, macOS (Apple Silicon and Intel), and 64-bit Ubuntu Server | Panel on Windows and macOS, CLI on all; a panel for Ubuntu Desktop is *planned* |
 
 MySQL runs as a separate program and talks to JournalDock over the local network. Only developers need Rust, Node, and the build tools.
 

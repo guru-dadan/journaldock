@@ -81,18 +81,50 @@ pub fn install(paths: &Paths, package_file: Option<&Path>, report: &mut Report) 
         }
     };
 
-    let unfinished = paths.home.join("mysql.new");
+    // The user of a service may only write inside the folder that root made for MySQL...
+    let target = paths.mysql();
+    let prepared = target.exists();
+    let unfinished = if prepared {
+        target.join("new")
+    } else {
+        paths.home.join("mysql.new")
+    };
     remove_folder(&unfinished)?;
     download::extract(&archive, &unfinished, is_needed, report)?;
     #[cfg(any(windows, target_os = "linux"))]
     copy_runtime(paths, &unfinished)?;
-    fs::rename(&unfinished, paths.mysql()).context("The mysql folder cannot be created")?;
+    if prepared {
+        move_contents(&unfinished, &target)?;
+    } else {
+        fs::rename(&unfinished, &target).context("The mysql folder cannot be created")?;
+    }
 
     if package_file.is_none() {
         let _ = fs::remove_file(archive);
     }
 
     Ok(())
+}
+
+/// Move everything one folder up. `bin` goes last, because MySQL counts as installed once it is there.
+fn move_contents(from: &Path, to: &Path) -> Result<()> {
+    let context = "The mysql folder cannot be filled";
+    let mut names = Vec::new();
+    for entry in fs::read_dir(from).context(context)? {
+        names.push(entry.context(context)?.file_name());
+    }
+    names.sort_by_key(|name| name == "bin");
+
+    for name in names {
+        let target = to.join(&name);
+        // An earlier attempt may have stopped halfway...
+        if target.is_dir() {
+            remove_folder(&target)?;
+        }
+        fs::rename(from.join(&name), target).context(context)?;
+    }
+
+    fs::remove_dir(from).context(context)
 }
 
 /// MySQL needs system libraries that a clean Windows or Ubuntu Server may not have, so the package carries them.

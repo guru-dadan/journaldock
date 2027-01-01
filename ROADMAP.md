@@ -87,8 +87,11 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Folder konfigurasi yang dapat diubah dari panel, CLI, dan penyunting teks
 - [ ] Pakai MySQL di server lain: uji koneksi dan pemindahan data
 - [x] Periksa bentrokan port dan ganti port dari panel maupun CLI
-- [ ] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
-- [ ] CLI lengkap dan layanan systemd di Ubuntu
+- [x] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
+- [ ] Layanan systemd di Ubuntu lewat `sudo ./journaldock --install`. Sudah ditulis; centang setelah uji CI-nya lulus
+- [x] Perintah `--restart` dan `--check-config`
+- [ ] Perintah `--database` dan `--storage`, bersama fiturnya
+- [ ] Panel untuk Ubuntu Desktop dengan nama `journaldock-gui`, sesudah layanan systemd: paket yang sama dengan server, entri di menu aplikasi, ikon tray bila desktopnya mendukung, dan uji tampilan di CI. Distro lain menyusul setelah ada pengujinya
 - [x] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
 - [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
 - [ ] Cadangan dengan kata sandi

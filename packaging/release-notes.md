@@ -12,11 +12,10 @@
 **Ubuntu Server:** unpack the file and run this in the `JournalDock` folder:
 
 ```sh
-./journaldock --install
-./journaldock --start
+sudo ./journaldock --install
 ```
 
-Open the link that `--start` shows. Stop JournalDock with `./journaldock --stop`.
+Open the link that it shows. JournalDock then also starts with the server. Stop it with `sudo ./journaldock --stop`.
 
 ## Good to know
 

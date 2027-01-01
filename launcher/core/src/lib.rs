@@ -11,7 +11,10 @@ pub mod paths;
 pub mod port;
 pub mod process;
 pub mod server;
+#[cfg(target_os = "linux")]
+pub mod service;
 pub mod supervisor;
+mod worker;
 
 use language::{Language, fill};
 use serde::{Deserialize, Serialize};

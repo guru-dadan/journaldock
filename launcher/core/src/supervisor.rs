@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::config::{self, Config, Secrets};
 use crate::paths::Paths;
 use crate::process::{Process, background};
+use crate::worker::Worker;
 use crate::{
     Context, Error, Notice, Report, Result, Step, backup, control, disk, fail, known, mysql, port, server, step,
 };
@@ -18,6 +19,14 @@ pub struct Status {
     pub database_installed: bool,
     pub database: bool,
     pub application: bool,
+    /// Whether the queue worker and the scheduler both run.
+    pub workers: bool,
+}
+
+impl Status {
+    pub fn all_running(&self) -> bool {
+        self.database && self.application && self.workers
+    }
 }
 
 pub fn is_installed(paths: &Paths) -> bool {
@@ -69,7 +78,7 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
         return fail("The database is not installed yet.");
     }
 
-    let _ = fs::remove_file(failure_file(paths));
+    forget_failure(paths);
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
     port::ensure_free(config.database.port)?;
     port::ensure_free(config.app.port)?;
@@ -81,17 +90,20 @@ fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
     ctrlc::set_handler(move || signal.store(true, Ordering::SeqCst))
         .map_err(|error| Error::Message(format!("The stop signal cannot be handled: {error}")))?;
     let asked = Arc::clone(&stopping);
+    let workers = Arc::new(AtomicBool::new(false));
+    let working = Arc::clone(&workers);
     control::listen(&control_file(paths), move |request| match request {
         "stop" => {
             asked.store(true, Ordering::SeqCst);
             true
         }
         "status" => true,
+        "workers" => working.load(Ordering::SeqCst),
         _ => false,
     })?;
 
     let result = mysql::start(paths, &config, &secrets)
-        .and_then(|database| run_application(paths, &config, &secrets, &stopping, ready, database));
+        .and_then(|database| run_application(paths, &config, &secrets, &stopping, &workers, ready, database));
     mysql::release(paths);
     let _ = fs::remove_file(control_file(paths));
 
@@ -103,32 +115,33 @@ fn run_application(
     config: &Config,
     secrets: &Secrets,
     stopping: &AtomicBool,
+    working: &AtomicBool,
     ready: impl FnOnce(&Config),
     mut database: Process,
 ) -> Result<()> {
-    let mut programs = Vec::new();
+    let mut application = None;
+    let mut workers = [
+        Worker::new("The queue worker", "queue:work"),
+        Worker::new("The scheduler", "schedule:work"),
+    ];
 
     let result = (|| {
         server::migrate(paths, config, secrets)?;
-        programs.push(server::start(paths, config, secrets)?);
-        programs.push(server::start_worker(
-            paths,
-            config,
-            secrets,
-            "The queue worker",
-            "queue:work",
-        )?);
-        programs.push(server::start_worker(
-            paths,
-            config,
-            secrets,
-            "The scheduler",
-            "schedule:work",
-        )?);
-        ready(config);
+        application = Some(server::start(paths, config, secrets)?);
+        let mut ready = Some(ready);
 
         while !stopping.load(Ordering::SeqCst) {
-            for program in std::iter::once(&mut database).chain(&mut programs) {
+            // The site works without them for a while, so they are only started again...
+            let running = workers
+                .iter_mut()
+                .filter_map(|worker| worker.check(paths, config, secrets).then_some(()))
+                .count();
+            working.store(running == workers.len(), Ordering::SeqCst);
+            if let Some(ready) = ready.take() {
+                ready(config);
+            }
+
+            for program in std::iter::once(&mut database).chain(&mut application) {
                 if program.exited().is_some() {
                     return known(
                         "{} stopped unexpectedly. See the folder {}.",
@@ -143,7 +156,8 @@ fn run_application(
     })();
 
     // The database goes last, because the others still need it to finish their work...
-    server::stop(programs);
+    let workers = workers.into_iter().filter_map(Worker::into_process);
+    server::stop(application.into_iter().chain(workers).collect());
     mysql::stop(database, paths, config, secrets);
 
     result
@@ -155,7 +169,7 @@ pub fn start_in_background(paths: &Paths) -> Result<Config> {
     let mut child = None;
 
     if !status(paths)?.supervisor {
-        let _ = fs::remove_file(failure_file(paths));
+        forget_failure(paths);
         let log = paths.logs().join("journaldock.log");
         let output = File::create(&log).context(format!("{} cannot be written", log.display()))?;
         let errors = output.try_clone().context("The log file cannot be opened")?;
@@ -181,9 +195,20 @@ pub fn start_in_background(paths: &Paths) -> Result<Config> {
             ));
         }
         if status(paths)?.application {
+            wait_for_workers(paths);
             return Config::load(paths);
         }
         sleep(Duration::from_millis(200));
+    }
+}
+
+/// Give the workers a moment to start after the application. The site works without them, so this never fails.
+pub(crate) fn wait_for_workers(paths: &Paths) {
+    for _ in 0..50 {
+        if control::ask(&control_file(paths), "workers").is_ok() {
+            return;
+        }
+        sleep(Duration::from_millis(100));
     }
 }
 
@@ -276,6 +301,10 @@ pub fn last_failure(paths: &Paths) -> Option<Notice> {
     serde_json::from_str(&fs::read_to_string(failure_file(paths)).ok()?).ok()
 }
 
+pub(crate) fn forget_failure(paths: &Paths) {
+    let _ = fs::remove_file(failure_file(paths));
+}
+
 /// Change one or both ports, and restart when JournalDock is running.
 pub fn set_ports(paths: &Paths, app: Option<u16>, database: Option<u16>) -> Result<Config> {
     create_folders(paths)?;
@@ -310,6 +339,7 @@ pub fn status(paths: &Paths) -> Result<Status> {
                 .as_ref()
                 .is_some_and(|config| mysql::answers(config.database.port)),
         application: running && config.as_ref().is_some_and(|config| server::answers(config.app.port)),
+        workers: running && control::ask(&control_file(paths), "workers").is_ok(),
     })
 }
 
@@ -335,6 +365,16 @@ pub fn password_link(paths: &Paths, email: &str) -> Result<String> {
     }
 
     server::password_link(paths, &Config::load(paths)?, email)
+}
+
+/// Stop everything if it runs, and start it with the current settings.
+pub fn restart(paths: &Paths) -> Result<Config> {
+    // Find a mistake in the settings while the site still runs...
+    Config::load(paths)?;
+    Secrets::load(paths)?;
+    stop(paths)?;
+
+    start_in_background(paths)
 }
 
 /// Ask the running supervisor to stop, and wait until it has.

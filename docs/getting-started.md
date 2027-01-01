@@ -5,9 +5,9 @@ This guide takes you from a new JournalDock to the public page of your first jou
 ## 1. Start JournalDock
 
 - **Windows and macOS:** open JournalDock and click **Start**. The first time, it downloads MySQL and prepares everything. Your browser opens when it is ready.
-- **Ubuntu Server:** run `./journaldock --install`, then `./journaldock --start`. Open the link that it shows within 30 minutes.
+- **Ubuntu Server:** run `sudo ./journaldock --install`. Open the link that it shows within 30 minutes. JournalDock now starts with the server.
 
-If you closed the browser, click **Open in browser** in the panel, or run `./journaldock --start` again for a new link. Typing the address yourself doesn't open the setup. This keeps a stranger from becoming the administrator of your site.
+If you closed the browser, click **Open in browser** in the panel, or run `sudo ./journaldock --start` again for a new link. Typing the address yourself doesn't open the setup. This keeps a stranger from becoming the administrator of your site.
 
 ## 2. Follow the three steps
 

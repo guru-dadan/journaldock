@@ -20,11 +20,11 @@ node packaging/package.mjs
 The result is in `dist/JournalDock`:
 
 - **Windows and macOS:** open `JournalDock` and click **Start**. Your browser opens the setup. **Back up** saves everything in one file. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
-- **Ubuntu:** run `./journaldock --install`, then `./journaldock --start`, and open the link that it shows. Stop it with `./journaldock --stop`.
+- **Ubuntu:** run `sudo ./journaldock --install`, and open the link that it shows. JournalDock then also starts with the computer. Stop it with `sudo ./journaldock --stop`. To try it without a service, leave out `sudo` and run `./journaldock --start` afterwards.
 
 The first start downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. [Getting started](docs/getting-started.md) explains the setup.
 
-Everything stays inside that folder, apart from Rust's and Node's own build files. To remove JournalDock, stop it and delete the folder.
+Everything stays inside that folder, apart from Rust's and Node's own build files. To remove JournalDock, stop it and delete the folder. On Ubuntu, run `sudo ./journaldock --remove-service` first, because the service is one file outside the folder.
 
 Found a problem? [Open an issue](https://github.com/guru-dadan/journaldock/issues) with your operating system, what you ran, and the files in `data/logs/`. Never attach `data/config/secrets.toml`.
 
