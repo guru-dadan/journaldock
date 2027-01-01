@@ -8,7 +8,9 @@ use std::time::Duration;
 use crate::config::{self, Config, Secrets};
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Error, Notice, Report, Result, Step, control, fail, known, mysql, port, server, step};
+use crate::{
+    Context, Error, Notice, Report, Result, Step, backup, control, disk, fail, known, mysql, port, server, step,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -26,6 +28,8 @@ pub fn is_installed(paths: &Paths) -> bool {
 pub fn install(paths: &Paths, package: Option<&Path>, report: &mut Report) -> Result<()> {
     create_folders(paths)?;
     let _lock = lock(paths)?;
+    // Otherwise an interrupted restore would look like a missing database...
+    backup::recover(paths)?;
 
     mysql::install(paths, package, report)?;
     step(report, Step::Preparing)?;
@@ -58,12 +62,13 @@ pub fn run(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
 }
 
 fn supervise(paths: &Paths, ready: impl FnOnce(&Config)) -> Result<()> {
+    create_folders(paths)?;
+    let _lock = lock(paths)?;
+    backup::recover(paths)?;
     if !is_installed(paths) {
         return fail("The database is not installed yet.");
     }
 
-    create_folders(paths)?;
-    let _lock = lock(paths)?;
     let _ = fs::remove_file(failure_file(paths));
     let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
     port::ensure_free(config.database.port)?;
@@ -182,6 +187,90 @@ pub fn start_in_background(paths: &Paths) -> Result<Config> {
     }
 }
 
+/// Save everything in one file, and return where it is. The site keeps running meanwhile.
+pub fn back_up(paths: &Paths, target: Option<&Path>, report: &mut Report) -> Result<PathBuf> {
+    create_folders(paths)?;
+    let Some(_only) = lock_file(&paths.run().join("backup.lock"))? else {
+        return known("Another backup or restore is still running.", []);
+    };
+    backup::remove_unfinished(paths);
+
+    let target = target.map_or_else(|| backup::default_file(paths, "journaldock"), Path::to_path_buf);
+    if status(paths)?.supervisor {
+        let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
+        backup::create(paths, &config, &secrets, &target, report)?;
+    } else {
+        let _lock = lock(paths)?;
+        backup::recover(paths)?;
+        back_up_stopped(paths, &target, report)?;
+    }
+
+    Ok(target)
+}
+
+fn back_up_stopped(paths: &Paths, target: &Path, report: &mut Report) -> Result<()> {
+    if !is_installed(paths) {
+        return known("There is no data to back up yet.", []);
+    }
+
+    let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
+    port::ensure_free(config.database.port)?;
+    let result = mysql::start(paths, &config, &secrets).and_then(|database| {
+        let result = backup::create(paths, &config, &secrets, target, report);
+        mysql::stop(database, paths, &config, &secrets);
+        result
+    });
+    mysql::release(paths);
+
+    result
+}
+
+/// Replace all data with a backup. Returns where the data from before is, if there was any.
+pub fn restore(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option<PathBuf>> {
+    create_folders(paths)?;
+    let Some(_only) = lock_file(&paths.run().join("backup.lock"))? else {
+        return known("Another backup or restore is still running.", []);
+    };
+    backup::remove_unfinished(paths);
+    // Find out about a bad file while the site still runs...
+    let size = backup::check(file, report)?;
+    // A new database needs about as much again as its SQL, and the files are copied once...
+    disk::ensure_room(&paths.data(), size * 2)?;
+
+    let running = stop(paths)?;
+    let result = restore_stopped(paths, file, report);
+    if running {
+        let started = start_in_background(paths);
+        return result.and_then(|before| started.map(|_| before));
+    }
+
+    result
+}
+
+fn restore_stopped(paths: &Paths, file: &Path, report: &mut Report) -> Result<Option<PathBuf>> {
+    let _lock = lock(paths)?;
+    backup::recover(paths)?;
+    mysql::install(paths, None, report)?;
+    Config::create(paths)?;
+    Secrets::create(paths)?;
+
+    let before = match is_installed(paths) {
+        true => {
+            let target = backup::default_file(paths, "before-restore");
+            back_up_stopped(paths, &target, report)?;
+            Some(target)
+        }
+        false => None,
+    };
+
+    let (config, secrets) = (Config::load(paths)?, Secrets::load(paths)?);
+    port::ensure_free(config.database.port)?;
+    let result = backup::restore(paths, &config, &secrets, file, report);
+    mysql::release(paths);
+
+    result.map(|()| before)
+}
+
 /// Why JournalDock last stopped by itself, until it is started again.
 pub fn last_failure(paths: &Paths) -> Option<Notice> {
     serde_json::from_str(&fs::read_to_string(failure_file(paths)).ok()?).ok()
@@ -222,6 +311,21 @@ pub fn status(paths: &Paths) -> Result<Status> {
                 .is_some_and(|config| mysql::answers(config.database.port)),
         application: running && config.as_ref().is_some_and(|config| server::answers(config.app.port)),
     })
+}
+
+/// Close the panel and stop everything, so that the program files can be removed.
+pub fn quit(paths: &Paths) -> Result<()> {
+    if control::ask(&panel_control_file(paths), "quit").is_ok() {
+        let closed = (0..1800).any(|_| {
+            sleep(Duration::from_millis(100));
+            lock_file(&panel_lock_file(paths)).is_ok_and(|lock| lock.is_some())
+        });
+        if !closed {
+            return fail("The panel has not closed after three minutes.");
+        }
+    }
+
+    stop(paths).map(drop)
 }
 
 /// Ask the running supervisor to stop, and wait until it has.
@@ -271,6 +375,14 @@ pub fn lock_file(file: &Path) -> Result<Option<File>> {
         .context("The data folder cannot be written")?;
 
     Ok(file.try_lock().is_ok().then_some(file))
+}
+
+pub fn panel_control_file(paths: &Paths) -> PathBuf {
+    paths.run().join("panel.json")
+}
+
+pub fn panel_lock_file(paths: &Paths) -> PathBuf {
+    paths.run().join("panel.lock")
 }
 
 fn control_file(paths: &Paths) -> PathBuf {

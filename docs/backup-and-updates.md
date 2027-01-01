@@ -1,16 +1,29 @@
 # Backup and updates
 
-> This is a design. It has no code yet.
+> Backup and restore work. Updates are still a design, and so are the parts marked *planned*.
 
 ## Backup
 
-- Available in the panel and the CLI, with the same result. A backup can be restored on any supported operating system.
-- One file holds the database, journal files, settings, and the application version.
-- When journal files are on a NAS or in the cloud, the user chooses whether to include them or only a list of files with their SHA-256. The panel says clearly when files aren't included.
-- A backup contains secret keys and reviewer identities. The panel reminds the user to keep it somewhere safe and offers a password.
-- Free disk space is checked first. A backup only counts as successful after its contents have been checked.
-- Before a restore, the current state is backed up, so that a wrong choice can be undone.
-- Only a limited number of automatic pre-update backups is kept. Backups made by the user are never deleted automatically.
+Click **Back up** in the panel, or run `journaldock --backup` (`journaldock-cli` on Windows and macOS). The site keeps running meanwhile. The file goes to `data/backups/`; the command can also take another location.
+
+- One ZIP file holds the database, the journal files, the settings, the key that protects saved secrets, and the application version. It can be restored on any supported operating system.
+- **Keep it somewhere safe and private.** It contains secret keys and the identities of reviewers, and it has no password. Database passwords aren't included.
+- Copy it to another disk or computer. A backup in the same folder is lost when the disk breaks.
+- Free disk space is checked first. A backup only counts as successful after the whole file has been read back and its SHA-256 values match.
+- Backups made by the user are never deleted automatically.
+
+*Planned:* a password for the file, and a choice to leave out journal files that are on a NAS or in the cloud.
+
+## Restore
+
+Click **Restore a backup** in the panel, or run `journaldock --restore FILE`. This replaces **all** current data.
+
+1. The backup is checked while the site still runs. A damaged file, or one from a newer JournalDock, is refused.
+2. The site stops, and the current data is saved as `data/backups/before-restore-….zip`, so that a wrong choice can be undone.
+3. The restored data is prepared in a separate folder and tried with this version.
+4. Only then do the folders change places. If anything fails before that, the current data stays as it was. If the computer stops halfway, the next start finishes or undoes the restore.
+
+The ports and database passwords of the computer stay the same. To move to another computer, install JournalDock there and restore the backup.
 
 ## Updates through GitHub
 

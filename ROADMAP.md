@@ -90,7 +90,8 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Pekerja antrean dan penjadwal dihidupkan ulang bila berhenti
 - [ ] CLI lengkap dan layanan systemd di Ubuntu
 - [ ] Panduan penyiapan di browser: bahasa, akun admin, jurnal pertama
-- [ ] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
+- [x] Tombol **Cadangkan** dan **Pulihkan** di panel, beserta perintah CLI-nya, termasuk antarsistem operasi
+- [ ] Cadangan dengan kata sandi
 - [ ] Tangkapan layar panel macOS dari GitHub Actions di setiap perubahan
 - [ ] Pesan galat yang dapat dipahami orang awam
 

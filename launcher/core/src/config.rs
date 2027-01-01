@@ -83,25 +83,40 @@ impl Config {
     pub(crate) fn save_ports(&self, paths: &Paths) -> Result<()> {
         let file = paths.config().join("journaldock.toml");
         let text = fs::read_to_string(&file).context(format!("{} cannot be read", file.display()))?;
-        let mut document: toml_edit::DocumentMut = text
-            .parse()
-            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
-
-        for (table, port) in [("app", self.app.port), ("database", self.database.port)] {
-            if let Some(value) = document[table]["port"].as_value_mut() {
-                let around = value.decor().clone();
-                *value = i64::from(port).into();
-                *value.decor_mut() = around;
-            }
-        }
+        let changed = self.put_ports_in(&text)?;
 
         let old = file.with_extension("toml.old");
         write_new(&old, &text)?;
 
         // Replacing the file in one step keeps the old settings when the computer stops halfway...
         let unfinished = file.with_extension("toml.new");
-        write_new(&unfinished, &document.to_string())?;
+        write_new(&unfinished, &changed)?;
         fs::rename(unfinished, &file).context(format!("{} cannot be written", file.display()))
+    }
+
+    /// Settings from another installation, with the ports of this one.
+    pub(crate) fn with_ports_of_this_computer(&self, text: &str) -> Result<String> {
+        let changed = self.put_ports_in(text)?;
+        Self::parse(&changed)?;
+
+        Ok(changed)
+    }
+
+    fn put_ports_in(&self, text: &str) -> Result<String> {
+        let mut document: toml_edit::DocumentMut = text
+            .parse()
+            .map_err(|error| Error::Message(format!("journaldock.toml has a mistake:\n{error}")))?;
+
+        for (table, port) in [("app", self.app.port), ("database", self.database.port)] {
+            let value = document.get_mut(table).and_then(|table| table.get_mut("port"));
+            if let Some(value) = value.and_then(|value| value.as_value_mut()) {
+                let around = value.decor().clone();
+                *value = i64::from(port).into();
+                *value.decor_mut() = around;
+            }
+        }
+
+        Ok(document.to_string())
     }
 
     /// Write the first configuration with ports that are free right now. An existing file is kept.
@@ -146,9 +161,11 @@ impl Secrets {
             database_password: hex(&random::<24>()?),
             database_root_password: hex(&random::<24>()?),
         };
-        let text = toml::to_string(&secrets).map_err(|error| Error::Message(error.to_string()))?;
+        write_new(&file, &secrets.to_text()?)
+    }
 
-        write_new(&file, &text)
+    pub(crate) fn to_text(&self) -> Result<String> {
+        toml::to_string(self).map_err(|error| Error::Message(error.to_string()))
     }
 }
 
@@ -172,15 +189,22 @@ pub(crate) fn token() -> Result<String> {
 pub(crate) fn write_new(file: &Path, text: &str) -> Result<()> {
     use std::io::Write;
 
+    let context = || format!("{} cannot be written", file.display());
+    let mut handle = create_private(file)?;
+    handle.write_all(text.as_bytes()).context(context())?;
+    handle.sync_all().context(context())
+}
+
+/// Create a file that only the current user may read, where the system supports it.
+pub(crate) fn create_private(file: &Path) -> Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
-    let context = || format!("{} cannot be written", file.display());
-    let mut handle = options.open(file).context(context())?;
-    handle.write_all(text.as_bytes()).context(context())?;
-    handle.sync_all().context(context())
+    options
+        .open(file)
+        .context(format!("{} cannot be written", file.display()))
 }
 
 #[cfg(test)]

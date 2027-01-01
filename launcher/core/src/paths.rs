@@ -56,6 +56,10 @@ impl Paths {
         self.data().join("files")
     }
 
+    pub fn backups(&self) -> PathBuf {
+        self.data().join("backups")
+    }
+
     pub fn config(&self) -> PathBuf {
         self.data().join("config")
     }

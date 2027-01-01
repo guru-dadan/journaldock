@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use journaldock_launcher::config::Config;
@@ -14,9 +14,12 @@ const HELP: &str = "JournalDock
   --install [--mysql-file FILE]     Install the database and prepare the data
   --start                           Start in the background
   --stop                            Stop
+  --quit                            Stop, and close the panel too
   --status                          Show the status
   --set-port PORT                   Change the port of the application
   --set-db-port PORT                Change the port of the database
+  --backup [FILE]                   Save the database, files, and settings in one ZIP file
+  --restore FILE [--yes]            Replace all data with a backup
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version";
 
@@ -41,10 +44,15 @@ fn main() -> ExitCode {
         ("--install", 3) if arguments[1] == "--mysql-file" => install(Some(PathBuf::from(&arguments[2]))),
         ("--start", 1) => start(),
         ("--stop", 1) => stop(),
+        ("--quit", 1) => Paths::discover().and_then(|paths| supervisor::quit(&paths)),
         ("--status", 1) => return status(),
         ("--run", 1) => run(),
         ("--set-port", 2) => port(&arguments[1]).and_then(|port| set_ports(Some(port), None)),
         ("--set-db-port", 2) => port(&arguments[1]).and_then(|port| set_ports(None, Some(port))),
+        ("--backup", 1) => back_up(None),
+        ("--backup", 2) => back_up(Some(Path::new(&arguments[1]))),
+        ("--restore", 2) => restore(Path::new(&arguments[1]), false),
+        ("--restore", 3) if arguments[2] == "--yes" => restore(Path::new(&arguments[1]), true),
         ("--version", 1) => {
             println!("JournalDock {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -67,23 +75,70 @@ fn main() -> ExitCode {
 
 fn install(package: Option<PathBuf>) -> Result<()> {
     println!("Preparing JournalDock...");
-    let visible = std::io::stdout().is_terminal();
-    let mut shown = 0;
+    supervisor::install(&Paths::discover()?, package.as_deref(), &mut progress())?;
 
-    supervisor::install(&Paths::discover()?, package.as_deref(), &mut |step| {
-        if let Step::Downloading { done, total } = step {
-            let percent = (done * 100).checked_div(total).unwrap_or(0);
-            if visible && percent != shown {
-                shown = percent;
-                print!("\rDownloading MySQL: {percent}%");
-                let _ = std::io::stdout().flush();
-            }
-        }
-        true
-    })?;
-
-    println!("{}The database is ready.", if shown > 0 { "\n" } else { "" });
+    println!("The database is ready.");
     Ok(())
+}
+
+/// Print each step once, with a percentage when someone is watching.
+fn progress() -> impl FnMut(Step) -> bool {
+    let visible = std::io::stdout().is_terminal();
+    let mut shown = (String::new(), 0);
+
+    move |step| {
+        let text = step.to_string();
+        let percent = step.percent().unwrap_or(0);
+        if text != shown.0 {
+            println!("{text}");
+        }
+        if visible && percent > 0 && percent < 100 && (text != shown.0 || percent != shown.1) {
+            print!("\r{percent}%\r");
+            let _ = std::io::stdout().flush();
+        }
+        shown = (text, percent);
+
+        true
+    }
+}
+
+fn back_up(target: Option<&Path>) -> Result<()> {
+    let file = supervisor::back_up(&Paths::discover()?, target, &mut progress())?;
+    println!("The backup is {}", file.display());
+    println!("It holds secret keys and the identities of reviewers, so keep it somewhere safe.");
+    Ok(())
+}
+
+fn restore(file: &Path, agreed: bool) -> Result<()> {
+    if !agreed {
+        if !std::io::stdin().is_terminal() {
+            return Err(Error::Message("Add --yes to replace all current data.".into()));
+        }
+        if !matches!(
+            ask("This replaces all current data, which is backed up first. Continue? [y/N]")?.as_str(),
+            "y" | "yes"
+        ) {
+            return Err(Error::Cancelled);
+        }
+    }
+
+    let before = supervisor::restore(&Paths::discover()?, file, &mut progress())?;
+    println!("The backup has been restored.");
+    if let Some(before) = before {
+        println!("The data from before is in {}", before.display());
+    }
+    Ok(())
+}
+
+fn ask(question: &str) -> Result<String> {
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|error| Error::Message(error.to_string()))?;
+
+    Ok(answer.trim().to_lowercase())
 }
 
 fn run() -> Result<()> {
@@ -108,11 +163,10 @@ fn start() -> Result<()> {
                 "The database is not installed yet. Use --install first.".into(),
             ));
         }
-        print!("The database is not installed yet. Download MySQL from its official server now? [Y/n] ");
-        let _ = std::io::stdout().flush();
-        let mut answer = String::new();
-        let _ = std::io::stdin().read_line(&mut answer);
-        if !matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
+        if !matches!(
+            ask("The database is not installed yet. Download MySQL from its official server now? [Y/n]")?.as_str(),
+            "" | "y" | "yes"
+        ) {
             return Err(Error::Cancelled);
         }
         install(None)?;

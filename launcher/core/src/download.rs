@@ -203,14 +203,14 @@ fn extract_tar(reader: impl Read, target: &Path, wanted: fn(&Path) -> bool, repo
     Ok(())
 }
 
-fn create_parent(output: &Path) -> Result<()> {
+pub(crate) fn create_parent(output: &Path) -> Result<()> {
     let parent = output.parent().unwrap_or(Path::new("."));
 
     fs::create_dir_all(parent).context(format!("{} cannot be created", parent.display()))
 }
 
 /// Drop the archive's top folder, refusing absolute paths and `..`.
-fn inner_path(path: &Path) -> Result<Option<PathBuf>> {
+pub(crate) fn inner_path(path: &Path) -> Result<Option<PathBuf>> {
     let mut parts = Vec::new();
 
     for part in path.components() {

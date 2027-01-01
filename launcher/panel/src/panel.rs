@@ -29,6 +29,8 @@ struct App {
     window: Weak<Panel>,
     tray: Weak<Tray>,
     last: Arc<Mutex<Option<Status>>>,
+    /// The file to restore once the user confirms.
+    backup: Arc<Mutex<Option<PathBuf>>>,
 }
 
 pub fn main() {
@@ -47,8 +49,8 @@ pub fn main() {
 fn open_panel(language: Language) -> Result<()> {
     let paths = Paths::discover()?;
     supervisor::create_folders(&paths)?;
-    let control = paths.run().join("panel.json");
-    let Some(_only) = supervisor::lock_file(&paths.run().join("panel.lock"))? else {
+    let control = supervisor::panel_control_file(&paths);
+    let Some(_only) = supervisor::lock_file(&supervisor::panel_lock_file(&paths))? else {
         return control::ask(&control, "show");
     };
 
@@ -68,18 +70,24 @@ fn open_panel(language: Language) -> Result<()> {
         window: window.as_weak(),
         tray: tray.as_weak(),
         last: Arc::default(),
+        backup: Arc::default(),
     };
     connect(&app, &window, &tray);
 
     let weak = window.as_weak();
-    control::listen(&control, move |request| {
-        request == "show"
-            && weak
-                .upgrade_in_event_loop(|window| {
-                    let _ = window.show();
-                    window.window().set_minimized(false);
-                })
-                .is_ok()
+    let quitter = app.clone();
+    control::listen(&control, move |request| match request {
+        "show" => weak
+            .upgrade_in_event_loop(|window| {
+                let _ = window.show();
+                window.window().set_minimized(false);
+            })
+            .is_ok(),
+        "quit" => {
+            quitter.quit();
+            true
+        }
+        _ => false,
     })?;
 
     let watcher = app.clone();
@@ -117,6 +125,9 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
         app.show_step("Cancelling...", -1.0, false);
     }));
     window.on_stop(on(App::stop));
+    window.on_back_up(on(App::back_up));
+    window.on_choose_backup(on(App::choose_backup));
+    window.on_restore(on(App::restore));
     window.on_open_site(on(App::open_site));
     window.on_open_logs(on(|app| {
         app.report(open::that_detached(app.paths.logs()).map_err(broken))
@@ -128,6 +139,7 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
             window.set_database_port(config.database.port.to_string().into());
         }
         window.set_message("".into());
+        window.set_success("".into());
         window.set_page(1);
     }));
     let saver = app.clone();
@@ -159,31 +171,79 @@ impl App {
     fn start(&self, mysql_file: Option<PathBuf>) {
         self.run("Starting...", move |app| {
             if !supervisor::is_installed(&app.paths) {
-                let mut shown = None;
-                supervisor::install(&app.paths, mysql_file.as_deref(), &mut |step| {
-                    let (text, progress) = match step {
-                        Step::Downloading { total: 0, .. } => ("Connecting to the MySQL server...", -1.0),
-                        Step::Downloading { done, total } => ("Downloading MySQL...", done as f32 / total as f32),
-                        Step::Checking => ("Checking the MySQL file...", -1.0),
-                        Step::Extracting => ("Unpacking MySQL...", -1.0),
-                        Step::Preparing => ("Preparing the database...", -1.0),
-                    };
-                    let cancelled = app.work.cancelled.load(Ordering::SeqCst);
-                    // Steps come faster than the window needs to draw them...
-                    let now = (text, (progress * 200.0) as i32);
-                    if !cancelled && shown != Some(now) {
-                        shown = Some(now);
-                        app.show_step(text, progress, step != Step::Preparing);
-                    }
-
-                    !cancelled
-                })?;
+                supervisor::install(&app.paths, mysql_file.as_deref(), &mut app.progress())?;
             }
 
             app.show_step("Starting...", -1.0, false);
             let config = supervisor::start_in_background(&app.paths)?;
             open::that_detached(server::url(&config)).map_err(broken)
         });
+    }
+
+    fn back_up(&self) {
+        self.run("Saving...", |app| {
+            let file = supervisor::back_up(&app.paths, None, &mut app.progress())?;
+            let text = app.language.translate(
+                "The backup is {}. It holds secret keys and the identities of reviewers, so keep it somewhere safe.",
+            );
+            app.show_success(fill(&text, &[file.display().to_string()]));
+            Ok(())
+        });
+    }
+
+    fn choose_backup(&self) {
+        let file = rfd::FileDialog::new()
+            .add_filter("JournalDock", &["zip"])
+            .set_directory(self.paths.backups())
+            .pick_file();
+        if let Some(file) = file {
+            let window = self.window.unwrap();
+            window.set_message("".into());
+            window.set_success("".into());
+            window.set_backup(file.display().to_string().into());
+            window.set_page(3);
+            if let Ok(mut chosen) = self.backup.lock() {
+                *chosen = Some(file);
+            }
+        }
+    }
+
+    fn restore(&self) {
+        let Some(file) = self.backup.lock().ok().and_then(|mut file| file.take()) else {
+            return;
+        };
+        self.window.unwrap().set_page(0);
+        self.run("Checking the backup...", move |app| {
+            let before = supervisor::restore(&app.paths, &file, &mut app.progress())?;
+            app.show_success(match before {
+                Some(before) => fill(
+                    &app.language
+                        .translate("The backup has been restored. The data from before is in {}."),
+                    &[before.display().to_string()],
+                ),
+                None => app.language.translate("The backup has been restored."),
+            });
+            Ok(())
+        });
+    }
+
+    /// Show each step in the window, and stop when the user cancels.
+    fn progress(&self) -> impl FnMut(Step) -> bool {
+        let app = self.clone();
+        let mut shown = None;
+
+        move |step| {
+            let cancelled = app.work.cancelled.load(Ordering::SeqCst);
+            // Steps come faster than the window needs to draw them...
+            let now = (step.to_string(), step.percent());
+            if !cancelled && shown.as_ref() != Some(&now) {
+                let progress = now.1.map_or(-1.0, |percent| percent as f32 / 100.0);
+                app.show_step(&now.0, progress, step != Step::Preparing);
+                shown = Some(now);
+            }
+
+            !cancelled
+        }
     }
 
     fn stop(&self) {
@@ -230,6 +290,7 @@ impl App {
         }
         self.work.cancelled.store(false, Ordering::SeqCst);
         self.show_message(None);
+        self.show_success(String::new());
         self.show_step(text, -1.0, false);
 
         let app = self.clone();
@@ -261,6 +322,12 @@ impl App {
         let _ = self
             .window
             .upgrade_in_event_loop(move |window| window.set_message(text.into()));
+    }
+
+    fn show_success(&self, text: String) {
+        let _ = self
+            .window
+            .upgrade_in_event_loop(move |window| window.set_success(text.into()));
     }
 
     fn show_step(&self, text: &str, progress: f32, cancellable: bool) {

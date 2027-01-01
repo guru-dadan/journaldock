@@ -19,7 +19,7 @@ node packaging/package.mjs
 
 The result is in `dist/JournalDock`:
 
-- **Windows and macOS:** open `JournalDock` and click **Start**. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
+- **Windows and macOS:** open `JournalDock` and click **Start**. **Back up** saves everything in one file. Closing the window leaves it running; **Quit** in the menu of its tray or menu bar icon stops everything.
 - **Ubuntu:** run `./journaldock --install`, then `./journaldock --start`. Stop it with `./journaldock --stop`.
 
 The first start downloads MySQL 9.7 from the official MySQL server (88 to 344 MB) and checks it before use. The site shows the framework's welcome page for now.

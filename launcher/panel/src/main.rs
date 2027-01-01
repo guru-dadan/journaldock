@@ -30,7 +30,9 @@ mod tests {
     fn every_text_has_a_translation() {
         let indonesian = include_str!("../../../lang/id.json");
         let code = include_str!("panel.rs");
-        let steps = texts(code, "(\"").into_iter().filter(|text| text.ends_with("..."));
+        let core = include_str!("../../core/src/lib.rs");
+        let steps = texts(code, "(\"").into_iter().chain(texts(core, "=> \""));
+        let steps = steps.filter(|text| text.ends_with("..."));
         let mut all = texts(include_str!("../ui/panel.slint"), "Words.t(\"");
         all.extend(texts(code, "translate(\""));
         all.extend(steps);

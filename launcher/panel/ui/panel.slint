@@ -48,6 +48,9 @@ export component Panel inherits Window {
     // Negative while there is nothing to measure.
     in property <float> progress: -1;
     in-out property <string> message;
+    in-out property <string> success;
+    // The chosen file, while asking whether to restore it.
+    in property <string> backup;
     in-out property <string> app-port;
     in-out property <string> database-port;
     in-out property <int> page;
@@ -60,13 +63,16 @@ export component Panel inherits Window {
     callback open-logs();
     callback save-ports(string, string);
     callback edit-ports();
+    callback back-up();
+    callback choose-backup();
+    callback restore();
 
     title: "JournalDock";
     icon: @image-url("../assets/icon.png");
     min-width: 460px;
     preferred-width: 460px;
-    min-height: 400px;
-    preferred-height: 400px;
+    min-height: 440px;
+    preferred-height: 440px;
 
     VerticalLayout {
         padding: 20px;
@@ -202,6 +208,36 @@ export component Panel inherits Window {
             }
         }
 
+        if root.page == 3: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: Words.t("Replace all current data with this backup?");
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text { text: root.backup; wrap: char-wrap; }
+            Text {
+                text: Words.t("The current data is backed up first. The site is not available meanwhile.");
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: Words.t("Cancel"); clicked => { root.page = 0; } }
+                Button {
+                    text: Words.t("Replace the data");
+                    primary: true;
+                    clicked => { root.restore(); }
+                }
+            }
+        }
+
+        if root.page == 0 && root.success != "": Text {
+            text: root.success;
+            color: #15803d;
+            wrap: word-wrap;
+        }
+
         if root.message != "": Text {
             text: root.message;
             color: #dc2626;
@@ -210,6 +246,22 @@ export component Panel inherits Window {
         }
 
         Rectangle { vertical-stretch: 1; }
+
+        if root.page == 0: HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: Words.t("Back up");
+                horizontal-stretch: 1;
+                enabled: root.installed && (root.stage == Stage.stopped || root.stage == Stage.running);
+                clicked => { root.back-up(); }
+            }
+            Button {
+                text: Words.t("Restore a backup");
+                horizontal-stretch: 1;
+                enabled: root.stage == Stage.stopped || root.stage == Stage.running;
+                clicked => { root.choose-backup(); }
+            }
+        }
 
         if root.page == 0: HorizontalLayout {
             spacing: 8px;

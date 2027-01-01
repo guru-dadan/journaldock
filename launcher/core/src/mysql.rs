@@ -1,15 +1,15 @@
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::config::{Config, Memory, Secrets, write_new};
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Report, Result, Step, download, fail, step};
+use crate::{Context, Error, Report, Result, Step, download, fail, step};
 
 pub const DATABASE: &str = "journaldock";
 
@@ -134,11 +134,16 @@ pub fn initialize(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<(
 
     let unfinished = paths.data().join("mysql.new");
     remove_folder(&unfinished)?;
+    initialize_in(paths, config, secrets, &unfinished)?;
 
+    fs::rename(unfinished, paths.database()).context("MySQL's data folder cannot be created")
+}
+
+pub(crate) fn initialize_in(paths: &Paths, config: &Config, secrets: &Secrets, data: &Path) -> Result<()> {
     let log = paths.logs().join("mysql-setup.log");
     let mut setup = Process::start(
         "MySQL setup",
-        server_command(paths, config, &unfinished)?.arg("--initialize-insecure"),
+        server_command(paths, config, data)?.arg("--initialize-insecure"),
         &log,
     )?;
     setup.wait(START_LIMIT);
@@ -163,22 +168,25 @@ pub fn initialize(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<(
 
     let mut option = std::ffi::OsString::from("--init-file=");
     option.push(readable(paths, &accounts)?);
-    let started = Process::start("MySQL", server_command(paths, config, &unfinished)?.arg(option), &log);
+    let started = Process::start("MySQL", server_command(paths, config, data)?.arg(option), &log);
     let result = started.and_then(|mut server| {
         let ready = wait_until_ready(&mut server, paths, config, secrets);
         stop(server, paths, config, secrets);
         ready
     });
     let _ = fs::remove_file(accounts);
-    result?;
 
-    fs::rename(unfinished, paths.database()).context("MySQL's data folder cannot be created")
+    result
 }
 
 pub fn start(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<Process> {
+    start_in(paths, config, secrets, &paths.database())
+}
+
+pub(crate) fn start_in(paths: &Paths, config: &Config, secrets: &Secrets, data: &Path) -> Result<Process> {
     let mut server = Process::start(
         "MySQL",
-        &mut server_command(paths, config, &paths.database())?,
+        &mut server_command(paths, config, data)?,
         &paths.logs().join("mysql.log"),
     )?;
 
@@ -237,10 +245,30 @@ fn wait_until_ready(server: &mut Process, paths: &Paths, config: &Config, secret
 }
 
 fn admin(paths: &Paths, config: &Config, user: &str, password: &str, action: &str) -> Result<bool> {
+    let (mut command, _login) = client(paths, config, "mysqladmin", user, password)?;
+    let output = command
+        .args(["--connect-timeout=5", action])
+        .output()
+        .context("mysqladmin cannot be started")?;
+
+    // `ping` succeeds even when the login is refused, and says so on stderr...
+    Ok(output.status.success() && !String::from_utf8_lossy(&output.stderr).contains("Access denied"))
+}
+
+/// A file with a password that exists only as long as the program that reads it.
+struct Login(PathBuf);
+
+impl Drop for Login {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn client(paths: &Paths, config: &Config, name: &str, user: &str, password: &str) -> Result<(Command, Login)> {
     // A password on the command line would be visible to other programs...
-    let options = paths.run().join("admin.cnf");
+    let login = Login(paths.run().join(format!("{name}-{}.cnf", std::process::id())));
     write_new(
-        &options,
+        &login.0,
         &format!(
             "[client]\nhost=127.0.0.1\nprotocol=tcp\nport={}\nuser={user}\npassword={password}\n",
             config.database.port
@@ -248,16 +276,95 @@ fn admin(paths: &Paths, config: &Config, user: &str, password: &str, action: &st
     )?;
 
     let mut argument = std::ffi::OsString::from("--defaults-file=");
-    argument.push(readable(paths, &options)?);
-    let output = background(readable(paths, &program(paths, "mysqladmin"))?)
-        .arg(argument)
-        .args(["--connect-timeout=5", action])
-        .output();
-    let _ = fs::remove_file(options);
-    let output = output.context("mysqladmin cannot be started")?;
+    argument.push(readable(paths, &login.0)?);
+    let mut command = background(readable(paths, &program(paths, name))?);
+    command.arg(argument);
 
-    // `ping` succeeds even when the login is refused, and says so on stderr...
-    Ok(output.status.success() && !String::from_utf8_lossy(&output.stderr).contains("Access denied"))
+    Ok((command, login))
+}
+
+/// Pass the whole database as SQL to `read`, as it was at one moment, while the site keeps running.
+pub(crate) fn dump(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    read: impl FnOnce(&mut dyn Read) -> Result<()>,
+) -> Result<()> {
+    let (mut command, _login) = client(paths, config, "mysqldump", DATABASE, &secrets.database_password)?;
+    command.args([
+        "--single-transaction",
+        "--quick",
+        "--routines",
+        "--triggers",
+        "--hex-blob",
+        "--no-tablespaces",
+        "--set-gtid-purged=OFF",
+        "--default-character-set=utf8mb4",
+        DATABASE,
+    ]);
+
+    exchange(
+        paths,
+        command,
+        "backup.log",
+        "The database cannot be saved",
+        |_, output| output.map_or(Ok(()), |output| read(output)),
+    )
+}
+
+/// Run the SQL that `write` produces, with the rights of the application only.
+pub(crate) fn import(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    write: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    let (mut command, _login) = client(paths, config, "mysql", DATABASE, &secrets.database_password)?;
+    // A backup must not be able to run programs through the client...
+    command.stdin(Stdio::piped()).args([
+        "--binary-mode",
+        "--skip-system-command",
+        "--default-character-set=utf8mb4",
+        DATABASE,
+    ]);
+
+    exchange(
+        paths,
+        command,
+        "restore.log",
+        "The database cannot be restored",
+        |input, _| input.map_or(Ok(()), |mut input| write(&mut input)),
+    )
+}
+
+fn exchange(
+    paths: &Paths,
+    mut command: Command,
+    log: &str,
+    problem: &str,
+    work: impl FnOnce(Option<std::process::ChildStdin>, Option<&mut std::process::ChildStdout>) -> Result<()>,
+) -> Result<()> {
+    let log = paths.logs().join(log);
+    let errors = fs::File::create(&log).context(format!("{} cannot be written", log.display()))?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(errors)
+        .spawn()
+        .context(problem.to_string())?;
+
+    let result = work(child.stdin.take(), child.stdout.as_mut());
+    if matches!(result, Err(Error::Cancelled)) {
+        let _ = child.kill();
+    }
+    drop(child.stdout.take());
+    let status = child.wait().context(problem.to_string())?;
+
+    // When the program gave up, its log explains more than the broken connection to it...
+    match result {
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        _ if !status.success() => fail(format!("{problem}. See {}.", log.display())),
+        result => result,
+    }
 }
 
 fn server_command(paths: &Paths, config: &Config, data: &Path) -> Result<Command> {
@@ -438,7 +545,7 @@ fn program(paths: &Paths, name: &str) -> PathBuf {
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
-fn remove_folder(folder: &Path) -> Result<()> {
+pub(crate) fn remove_folder(folder: &Path) -> Result<()> {
     if folder.exists() {
         fs::remove_dir_all(folder).context(format!("{} cannot be cleared", folder.display()))?;
     }

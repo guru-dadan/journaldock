@@ -1,7 +1,9 @@
 //! Process, port, download and setup logic shared by the JournalDock panel and CLI.
 
+pub mod backup;
 pub mod config;
 pub mod control;
+pub mod disk;
 pub mod download;
 pub mod language;
 pub mod mysql;
@@ -60,13 +62,48 @@ impl std::fmt::Display for Notice {
     }
 }
 
-/// What an installation is doing now.
+/// What an installation, backup, or restore is doing now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Downloading { done: u64, total: u64 },
     Checking,
     Extracting,
     Preparing,
+    SavingDatabase,
+    SavingFiles { done: u64, total: u64 },
+    CheckingBackup { done: u64, total: u64 },
+    RestoringDatabase,
+    RestoringFiles { done: u64, total: u64 },
+}
+
+impl Step {
+    /// How far this step is, when that can be measured.
+    pub fn percent(self) -> Option<u64> {
+        match self {
+            Self::Downloading { done, total }
+            | Self::SavingFiles { done, total }
+            | Self::CheckingBackup { done, total }
+            | Self::RestoringFiles { done, total } => (done * 100).checked_div(total).map(|percent| percent.min(100)),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Downloading { total: 0, .. } => "Connecting to the MySQL server...",
+            Self::Downloading { .. } => "Downloading MySQL...",
+            Self::Checking => "Checking the MySQL file...",
+            Self::Extracting => "Unpacking MySQL...",
+            Self::Preparing => "Preparing the database...",
+            Self::SavingDatabase => "Saving the database...",
+            Self::SavingFiles { .. } => "Saving the files...",
+            Self::CheckingBackup { .. } => "Checking the backup...",
+            Self::RestoringDatabase => "Restoring the database...",
+            Self::RestoringFiles { .. } => "Restoring the files...",
+        })
+    }
 }
 
 /// Receives each step, and returns whether to continue.
