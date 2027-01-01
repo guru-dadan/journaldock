@@ -72,3 +72,14 @@ If every system passes, the workflow publishes a GitHub pre-release with the arc
 Signed manifests and updates are planned in [Backup and updates](backup-and-updates.md).
 
 To make the same files on your own computer, run `node packaging/archive.mjs` after building a package. On Windows this also builds the installer when [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed. It refuses a folder that has already been installed, because that holds passwords.
+
+## Updating the wiki
+
+The [GitHub wiki](https://github.com/guru-dadan/journaldock/wiki) is made from the user pages in this folder. Change the pages here, and then run:
+
+```sh
+git clone https://github.com/guru-dadan/journaldock.wiki.git ../journaldock.wiki
+node packaging/wiki.mjs ../journaldock.wiki
+```
+
+Commit and push the changes in `../journaldock.wiki`. Edits made on GitHub to these pages are replaced. A new page must be added to the list in [wiki.mjs](../packaging/wiki.mjs).

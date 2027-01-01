@@ -20,6 +20,7 @@ Most of this is still a design. The note at the top of each page says which part
 Each guide is written together with its feature, so that it matches the real application.
 
 - [Getting started](getting-started.md): the setup, your first journal, and forgotten passwords
+- [Frequently asked questions](faq.md)
 
 Still to be written:
 
