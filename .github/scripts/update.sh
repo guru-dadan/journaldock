@@ -174,6 +174,8 @@ case "$1" in
     service)
         mysql="$DATA/mysql"
         run=(sudo)
+        # Everyone may write in /opt on GitHub's computers, and then JournalDock rightly does not trust it.
+        sudo chmod go-w /opt
         for owner in root "$(id -un)"; do
             step "A service with programs that belong to $owner"
             base="/opt/Baru Ünïcode 日本/$owner"
@@ -187,7 +189,10 @@ case "$1" in
             if [ "$owner" = root ]; then
                 grep 'ExecStartPre=+' /etc/systemd/system/journaldock.service
                 if "$CLI" --update --yes; then echo 'This needs sudo.'; exit 1; fi
+                # Root must not leave a log that the service cannot write.
+                sudo rm -f "$base/data/logs/journaldock.log"
                 undo_broken
+                test -z "$(sudo find "$base/data" ! -user "$(id -un)" -print -quit)"
                 kill_halfway
                 # After a power failure, systemd is the first one to start it.
                 sudo systemctl start journaldock

@@ -585,7 +585,16 @@ pub(crate) fn log_file(paths: &Paths) -> PathBuf {
 /// Keep technical details where support can find them. Losing them is no reason to fail.
 pub fn log(paths: &Paths, text: &str) {
     let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_file(paths)) {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    // Root updates a service, whose user must stay able to write here and must not lead root to another file...
+    #[cfg(target_os = "linux")]
+    if crate::service::is_root() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        options.create(false).custom_flags(libc::O_NOFOLLOW);
+    }
+    if let Ok(mut file) = options.open(log_file(paths)) {
         let _ = writeln!(file, "{time} {text}");
     }
 }
