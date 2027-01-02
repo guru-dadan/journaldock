@@ -108,6 +108,10 @@ fn every_text_of_the_launcher_is_translated() {
         "{} did not respond and was killed.",
         "{} {}: {what}. Starting it again in {} seconds.",
         "The panel is for Windows and macOS. Use the journaldock command here.",
+        "The pages do not work: {reason}",
+        "Changing to version {version} failed: {error}",
+        "This could not be undone: {problem}",
+        "Changing to version {} was interrupted and undone.",
     ];
     let mut count = 0;
 

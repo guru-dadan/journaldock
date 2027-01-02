@@ -37,6 +37,12 @@ if (process.platform === 'win32') {
         console.error('The installer was not built, because Inno Setup 6 was not found.');
     }
 } else if (process.platform === 'darwin') {
+    // The update button uses this one, because it cannot open a disk image. The setting leaves out
+    // extra files that only Apple's tar makes.
+    process.env.COPYFILE_DISABLE = '1';
+    run('tar', ['-czf', name('macos', '.tar.gz'), path.basename(folder)]);
+    console.log(path.join(output, name('macos', '.tar.gz')));
+
     // People drag the application onto this link to install it.
     const link = path.join(folder, 'Applications');
     if (!existsSync(link)) symlinkSync('/Applications', link);
@@ -44,6 +50,7 @@ if (process.platform === 'win32') {
     run('hdiutil', ['create', '-volname', 'JournalDock', '-srcfolder', folder, '-format', 'UDZO', '-ov', image]);
     console.log(path.join(output, image));
 } else {
-    run('tar', ['-czf', name('linux', '.tar.gz'), path.basename(folder)]);
+    // Otherwise root would unpack it with the owner that the files have here...
+    run('tar', ['--owner=0', '--group=0', '-czf', name('linux', '.tar.gz'), path.basename(folder)]);
     console.log(path.join(output, name('linux', '.tar.gz')));
 }

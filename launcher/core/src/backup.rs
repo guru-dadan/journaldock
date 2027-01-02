@@ -31,7 +31,14 @@ struct Contents {
     format: u32,
     version: String,
     created: String,
+    /// Whether the journal files are included. Restoring a backup without them keeps the current ones.
+    #[serde(default = "with_files")]
+    files: bool,
     entries: Vec<Entry>,
+}
+
+fn with_files() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,6 +66,29 @@ pub(crate) fn create(
     password: Option<&str>,
     report: &mut Report,
 ) -> Result<()> {
+    save(paths, config, secrets, target, password, true, report)
+}
+
+/// The same without the journal files, for an update, which never touches those.
+pub(crate) fn create_without_files(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    target: &Path,
+    report: &mut Report,
+) -> Result<()> {
+    save(paths, config, secrets, target, None, false, report)
+}
+
+fn save(
+    paths: &Paths,
+    config: &Config,
+    secrets: &Secrets,
+    target: &Path,
+    password: Option<&str>,
+    files: bool,
+    report: &mut Report,
+) -> Result<()> {
     password.map_or(Ok(()), locked::check_password)?;
     if target.exists() {
         return known(
@@ -74,12 +104,13 @@ pub(crate) fn create(
         Some(_) => external::size(paths, &Place::current(paths, config, secrets))?,
         None => disk::size(&paths.database().join(mysql::DATABASE))?,
     };
-    disk::ensure_room(folder, database + disk::size(&paths.files())?)?;
+    let size = if files { disk::size(&paths.files())? } else { 0 };
+    disk::ensure_room(folder, database + size)?;
 
     let mut name = target.as_os_str().to_owned();
     name.push(".part");
     let unfinished = PathBuf::from(name);
-    let result = write(paths, config, secrets, &unfinished, password, report).and_then(|()| {
+    let result = write(paths, config, secrets, &unfinished, password, files, report).and_then(|()| {
         check(&unfinished, password, report)?;
         fs::rename(&unfinished, target).at("{} cannot be written.", target)
     });
@@ -96,6 +127,7 @@ fn write(
     secrets: &Secrets,
     target: &Path,
     password: Option<&str>,
+    files: bool,
     report: &mut Report,
 ) -> Result<()> {
     let file = config::create_private(target)?;
@@ -103,10 +135,10 @@ fn write(
         // Nothing reaches the disk unencrypted, not even for a moment...
         Some(password) => {
             let zip = ZipWriter::new_stream(locked::writer(file, password)?);
-            let output = fill(paths, config, secrets, Writer::new(zip), report)?;
+            let output = fill(paths, config, secrets, Writer::new(zip, files), report)?;
             locked::finish(output.into_inner()).context("The backup cannot be written.")?
         }
-        None => fill(paths, config, secrets, Writer::new(ZipWriter::new(file)), report)?,
+        None => fill(paths, config, secrets, Writer::new(ZipWriter::new(file), files), report)?,
     };
 
     file.sync_all().context("The backup cannot be written.")
@@ -130,6 +162,9 @@ fn fill<W: Write + Seek>(
     writer.add(SETTINGS, &mut settings.as_slice(), &mut |_| Ok(()))?;
     writer.add(APP_KEY, &mut secrets.app_key.as_bytes(), &mut |_| Ok(()))?;
 
+    if !writer.files {
+        return writer.finish();
+    }
     let total = disk::size(&paths.files())?;
     let mut done = 0;
     for folder in FILE_FOLDERS {
@@ -182,13 +217,15 @@ fn list(folder: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> Resu
 
 struct Writer<W: Write + Seek> {
     zip: ZipWriter<W>,
+    files: bool,
     entries: Vec<Entry>,
 }
 
 impl<W: Write + Seek> Writer<W> {
-    fn new(zip: ZipWriter<W>) -> Self {
+    fn new(zip: ZipWriter<W>, files: bool) -> Self {
         Self {
             zip,
+            files,
             entries: Vec::new(),
         }
     }
@@ -212,6 +249,7 @@ impl<W: Write + Seek> Writer<W> {
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").into(),
             created: chrono::Local::now().to_rfc3339(),
+            files: self.files,
             entries: self.entries,
         };
         let text = serde_json::to_vec_pretty(&contents)
@@ -278,7 +316,8 @@ pub fn check(file: &Path, password: Option<&str>, report: &mut Report) -> Result
     }
 
     let complete = [DATABASE, SETTINGS, APP_KEY].iter().all(|name| names.contains(name));
-    if !complete || archive.len() != names.len() {
+    let unexpected = !contents.files && names.iter().any(|name| name.starts_with("files/"));
+    if !complete || unexpected || archive.len() != names.len() {
         return damaged();
     }
 
@@ -417,7 +456,9 @@ fn prepare(
         .sum();
     let mut done = 0;
 
-    for folder in FILE_FOLDERS {
+    fs::create_dir_all(&new).at("{} cannot be created.", &new)?;
+    // Without these folders, the current files stay where they are...
+    for folder in FILE_FOLDERS.iter().filter(|_| contents.files) {
         let folder = new.join("files").join(folder);
         fs::create_dir_all(&folder).at("{} cannot be created.", &folder)?;
     }
@@ -511,7 +552,7 @@ fn replace_database(
 }
 
 /// Put back the database from before a restore that failed or was interrupted.
-fn put_back(paths: &Paths, place: &Place) -> Result<()> {
+pub(crate) fn put_back(paths: &Paths, place: &Place) -> Result<()> {
     let name = fs::read_to_string(replacing(paths)).context("The interrupted restore cannot be undone.")?;
     let before = paths.backups().join(name);
     if !before.exists() {
@@ -584,6 +625,17 @@ pub(crate) fn move_home(
     let _ = leave();
 
     swap(paths)
+}
+
+/// Drop a restore, whether it is complete or not. The caller puts the data from before back.
+pub(crate) fn forget(paths: &Paths) -> Result<()> {
+    let ready = new(paths).join("ready");
+    if ready.exists() {
+        fs::remove_file(&ready).at("{} cannot be deleted.", &ready)?;
+    }
+    mysql::remove_folder(&new(paths))?;
+
+    mysql::remove_folder(&old(paths))
 }
 
 /// Finish or undo a restore that was interrupted, for example by a power failure.
@@ -665,7 +717,7 @@ fn swap(paths: &Paths) -> Result<()> {
 }
 
 /// Virus scanners on Windows hold new files for a moment, so try for a while.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut attempts = 50;
 
     loop {
@@ -684,7 +736,7 @@ fn new(paths: &Paths) -> PathBuf {
 }
 
 /// Names the backup that undoes a restore on another server, as long as that restore is not complete.
-fn replacing(paths: &Paths) -> PathBuf {
+pub(crate) fn replacing(paths: &Paths) -> PathBuf {
     paths.data().join("restore.undo")
 }
 
@@ -706,7 +758,7 @@ mod tests {
     }
 
     fn write_to<W: Write + Seek>(zip: ZipWriter<W>, version: &str, names: &[&str], spoil: bool) -> W {
-        let mut writer = Writer::new(zip);
+        let mut writer = Writer::new(zip, true);
         for name in names {
             writer.add(name, &mut "x".as_bytes(), &mut |_| Ok(())).unwrap();
         }
@@ -717,6 +769,7 @@ mod tests {
             format: FORMAT,
             version: version.into(),
             created: String::new(),
+            files: true,
             entries: writer.entries,
         };
         writer.zip.start_file(CONTENTS, SimpleFileOptions::default()).unwrap();

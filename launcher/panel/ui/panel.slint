@@ -67,6 +67,11 @@ export component Panel inherits Window {
     in property <bool> external;
     in property <string> place;
     in-out property <ServerForm> server;
+    // The newest version when it is newer than this one.
+    in property <string> update;
+    // The version from before the last update, and when that was.
+    in property <string> previous;
+    in property <string> previous-time;
     in-out property <int> page;
 
     callback start();
@@ -86,6 +91,9 @@ export component Panel inherits Window {
     callback choose-backup();
     callback restore(string);
     callback change-password(string);
+    callback update-program();
+    callback go-back();
+    callback open-notes();
 
     title: "JournalDock";
     icon: @image-url("../../../assets/icon.png");
@@ -114,6 +122,25 @@ export component Panel inherits Window {
 
         if root.page == 0: VerticalLayout {
             spacing: 14px;
+
+            if root.update != "" && root.stage != Stage.working: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: Words.t("A new version is available:") + " " + root.update;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                Button {
+                    text: Words.t("Update");
+                    enabled: root.stage == Stage.stopped || root.stage == Stage.running;
+                    clicked => {
+                        root.message = "";
+                        root.success = "";
+                        root.page = 7;
+                    }
+                }
+            }
 
             VerticalLayout {
                 spacing: 8px;
@@ -336,6 +363,65 @@ export component Panel inherits Window {
                     text: Words.t("Save");
                     primary: true;
                     clicked => { root.save-settings(root.app-port, root.database-port, root.memory); }
+                }
+            }
+        }
+
+        if root.page == 1 && root.previous != "": Button {
+            text: Words.t("Go back to version") + " " + root.previous;
+            clicked => {
+                root.message = "";
+                root.page = 8;
+            }
+        }
+
+        if root.page == 7: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: Words.t("Update JournalDock to version") + " " + root.update + "?";
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Words.t("The data is saved first, and the site is not available for a few minutes. If the new version does not work, this version comes back with all data.");
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: Words.t("What is new"); clicked => { root.open-notes(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: Words.t("Cancel"); clicked => { root.page = 0; } }
+                Button {
+                    text: Words.t("Update");
+                    primary: true;
+                    enabled: root.stage != Stage.working;
+                    clicked => { root.update-program(); }
+                }
+            }
+        }
+
+        if root.page == 8: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: Words.t("Go back to version") + " " + root.previous + "?";
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text { text: Words.t("The data goes back to the time of the update:") + " " + root.previous-time; wrap: word-wrap; }
+            Text {
+                text: Words.t("Everything that changed in the database since then is lost. It is only kept in a backup that is made first.");
+                color: #b45309;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: Words.t("Cancel"); clicked => { root.page = 0; } }
+                Button {
+                    text: Words.t("Go back");
+                    primary: true;
+                    enabled: root.stage != Stage.working;
+                    clicked => { root.go-back(); }
                 }
             }
         }

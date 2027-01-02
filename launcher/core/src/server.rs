@@ -7,7 +7,7 @@ use crate::config::{Config, Secrets};
 use crate::mysql::Place;
 use crate::paths::Paths;
 use crate::process::{Process, background};
-use crate::{Context, Result, known, logged, supervisor};
+use crate::{Context, Result, known, logged, port, supervisor};
 
 const START_LIMIT: Duration = Duration::from_secs(60);
 /// The exit status of `password:link` when nobody has the email address.
@@ -77,6 +77,54 @@ pub fn stop(mut programs: Vec<Process>) {
             program.kill();
         }
     }
+}
+
+/// Run the application for a moment on a port that nobody knows, and look at its pages.
+pub(crate) fn try_out(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<()> {
+    let config = config.with(Some(port::any()?), None, None)?;
+    let server = start(paths, &config, secrets)?;
+    let result = look_around(&config);
+    stop(vec![server]);
+
+    result.or_else(|reason| {
+        supervisor::log(paths, &format!("The pages do not work: {reason}"));
+        logged(
+            "The pages of the website do not work. Look in the folder {} for the reason.",
+            &paths.logs(),
+        )
+    })
+}
+
+fn look_around(config: &Config) -> std::result::Result<(), String> {
+    let get = |path: &str| -> std::result::Result<String, String> {
+        ureq::get(format!("http://127.0.0.1:{}{path}", config.app.port))
+            .header("Host", format!("localhost:{}", config.app.port))
+            .config()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .call()
+            .and_then(|mut response| response.body_mut().read_to_string())
+            .map_err(|error| format!("{path}: {error}"))
+    };
+
+    get("/")?;
+    let page = get("/login")?;
+    // Without these files the page stays empty, although the server says that all is well...
+    let files: Vec<_> = page
+        .split('"')
+        .filter_map(|text| text.find("/build/").map(|start| &text[start..]))
+        .filter(|file| file.ends_with(".js") || file.ends_with(".css"))
+        .collect();
+    if files.is_empty() {
+        return Err("/login has no scripts".into());
+    }
+    for file in files {
+        if get(file)?.is_empty() {
+            return Err(format!("{file} is empty"));
+        }
+    }
+
+    Ok(())
 }
 
 /// Whether the application itself reports that it is running.

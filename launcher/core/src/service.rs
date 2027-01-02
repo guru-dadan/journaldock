@@ -13,7 +13,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use crate::paths::Paths;
-use crate::{Context, Error, Result, known, supervisor};
+use crate::update::{self, Site, Task};
+use crate::{Context, Error, Report, Result, known, programs, supervisor};
 
 const NAME: &str = "journaldock.service";
 const UNIT: &str = "/etc/systemd/system/journaldock.service";
@@ -47,6 +48,69 @@ impl Service {
 
     pub fn belongs_to(&self, paths: &Paths) -> bool {
         self.home == paths.home
+    }
+}
+
+/// Who can replace the programs of a service.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Keeper {
+    /// Only root, so that the service cannot change its own program.
+    Root,
+    /// The user of the service.
+    User,
+    /// Someone else, or more people than one.
+    Other,
+}
+
+pub fn keeper(paths: &Paths, user: &str) -> Keeper {
+    let base = programs::base(paths);
+    let base = base.canonicalize().unwrap_or(base);
+    let owner = |path: &Path| fs::metadata(path).map(|found| (found.uid(), found.mode())).ok();
+    let server = crate::server::program(paths);
+    let programs = [base.as_path(), &paths.app, &paths.command, &server].map(|path| owner(path).map(|(id, _)| id));
+
+    // Root must not run a program that someone else can exchange, by renaming a folder above it either...
+    let only_root = base
+        .ancestors()
+        .all(|folder| owner(folder).is_some_and(|(id, mode)| id == 0 && (mode & 0o022 == 0 || mode & 0o1000 != 0)));
+    if only_root && programs.iter().all(|id| *id == Some(0)) {
+        return Keeper::Root;
+    }
+    match programs[0].and_then(user_name) {
+        Some(name) if name == user && programs.iter().all(|id| *id == programs[0]) => Keeper::User,
+        _ => Keeper::Other,
+    }
+}
+
+/// JournalDock as a service, when only root may replace its programs.
+pub struct Managed {
+    user: String,
+    active: bool,
+}
+
+impl Managed {
+    pub fn new(user: String) -> Self {
+        Self { user, active: false }
+    }
+}
+
+impl Site for Managed {
+    fn stop(&mut self, _: &Paths) -> Result<()> {
+        self.active = is_active();
+        if self.active { stop() } else { Ok(()) }
+    }
+
+    fn start(&mut self, paths: &Paths) -> Result<()> {
+        if self.active { start(paths) } else { Ok(()) }
+    }
+
+    fn perform(&mut self, paths: &Paths, task: &Task, _: &mut Report) -> Result<()> {
+        update::forget_reason(paths);
+
+        match run_as(paths, &self.user, &task.arguments(), None)?.success() {
+            true => Ok(()),
+            false => Err(update::reason(paths)),
+        }
     }
 }
 
@@ -146,9 +210,19 @@ fn user_name(id: u32) -> Option<String> {
 
 /// Write the service, and let it start with the computer from now on.
 pub fn register(paths: &Paths, user: &str) -> Result<()> {
-    fs::write(UNIT, unit(&paths.command, &paths.home, user)).at("{} cannot be written.", UNIT)?;
-    systemctl(&["daemon-reload"])?;
+    write(paths, user)?;
     systemctl(&["enable", NAME])
+}
+
+/// Write the service if this version wants it differently.
+fn write(paths: &Paths, user: &str) -> Result<()> {
+    let unit = unit(&paths.command, &paths.home, user, &keeper(paths, user));
+    if fs::read_to_string(UNIT).is_ok_and(|current| current == unit) {
+        return Ok(());
+    }
+    fs::write(UNIT, unit).at("{} cannot be written.", UNIT)?;
+
+    systemctl(&["daemon-reload"])
 }
 
 /// Stop the service and forget about it. The program and its data stay.
@@ -159,7 +233,16 @@ pub fn remove() -> Result<()> {
     systemctl(&["daemon-reload"])
 }
 
-fn unit(program: &Path, home: &Path, user: &str) -> String {
+fn unit(program: &Path, home: &Path, user: &str, keeper: &Keeper) -> String {
+    let program = quote(&program.display().to_string());
+    // After a power failure during an update, the version from before comes back first. Root does
+    // that when only root can change the programs...
+    let recover = match keeper {
+        Keeper::Root => format!("ExecStartPre=+{program} {} recover\n", update::ARGUMENT),
+        Keeper::User => format!("ExecStartPre={program} {} recover\n", update::ARGUMENT),
+        Keeper::Other => String::new(),
+    };
+
     format!(
         "# Written by JournalDock. Remove it with: journaldock --remove-service\n\
          {HOME_MARK}{}\n\
@@ -169,19 +252,20 @@ fn unit(program: &Path, home: &Path, user: &str) -> String {
          [Service]\n\
          User={user}\n\
          Environment={}\n\
-         ExecStart={} --run\n\
+         {recover}\
+         ExecStart={program} --run\n\
          Restart=on-failure\n\
          RestartSec=10\n\
          # Only JournalDock itself is asked to stop, because it stops the database last.\n\
          KillMode=mixed\n\
          TimeoutStopSec=180\n\
+         TimeoutStartSec=30min\n\
          NoNewPrivileges=yes\n\
          ProtectSystem=full\n\n\
          [Install]\n\
          WantedBy=multi-user.target\n",
         home.display(),
         quote(&format!("JOURNALDOCK_HOME={}", home.display())),
-        quote(&program.display().to_string()),
     )
 }
 
@@ -199,6 +283,9 @@ pub fn is_active() -> bool {
 /// Start the service, and wait until the application answers.
 pub fn start(paths: &Paths) -> Result<()> {
     supervisor::forget_failure(paths);
+    if let Some(service) = Service::find().filter(|service| service.belongs_to(paths)) {
+        write(paths, &service.user)?;
+    }
     // Forget earlier crashes, after which systemd may refuse to start it...
     let _ = systemctl(&["reset-failed", NAME]);
     systemctl(&["start", NAME])?;
@@ -288,12 +375,13 @@ mod tests {
     #[test]
     fn the_unit_survives_unusual_folder_names() {
         let home = Path::new(r#"/opt/Jurnal 100% "é" $HOME \日本"#);
-        let unit = unit(&home.join("journaldock"), home, "siti");
+        let unit = unit(&home.join("journaldock"), home, "siti", &Keeper::Root);
 
         assert!(
             unit.contains("ExecStart=\"/opt/Jurnal 100%% \\\"é\\\" $HOME \\\\日本/journaldock\" --run\n"),
             "{unit}"
         );
+        assert!(unit.contains("ExecStartPre=+\"/opt/Jurnal 100%% "), "{unit}");
         assert!(unit.contains("Environment=\"JOURNALDOCK_HOME=/opt/Jurnal 100%% "));
         assert_eq!(
             Service::parse(&unit),

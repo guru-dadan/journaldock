@@ -107,13 +107,13 @@ Belum ada fitur jurnal. Tujuannya membuktikan tujuan produk dapat dicapai.
 - [ ] Workflow rilis percobaan lewat tag (pra-rilis, tanpa manifest): paket keempat sistem, SHA-256, dan bukti asal build. Sudah ditulis di `release.yml`; centang setelah rilis pertama berhasil
 - [ ] Rilis penuh lewat tag, dengan manifest bertanda tangan
 - [ ] Paket macOS dengan tanda tangan ad-hoc; pengesahan Apple menyusul bila akunnya ada
-- [ ] Penandatanganan manifest dan prosedur penyimpanan kunci
+- [x] Penandatanganan manifest (`journaldock-sign`) dan prosedur penyimpanan kunci. Kuncinya sendiri dibuat pemilik proyek sebelum rilis pertama
 - [ ] Bukti asal build lewat GitHub artifact attestations (gratis untuk repo publik), sebagai lapisan tambahan
-- [ ] Tombol **Perbarui** di panel dan `--update`, yang mengambil rilis dari GitHub
-- [ ] Cadangan otomatis, uji setelah pembaruan, dan rollback otomatis
-- [ ] Rollback manual lewat tombol dan `--rollback`
-- [ ] Panel dapat memperbarui dirinya sendiri di Windows dan macOS
-- [ ] Perbaiki `dependabot.yml` dan `SECURITY.md` yang masih templat
+- [ ] Tombol **Perbarui** di panel dan `--update`, yang mengambil rilis dari GitHub. Sudah berjalan di Windows dengan server uji; centang setelah Full Test lolos dan satu rilis sungguhan diperbarui
+- [ ] Cadangan otomatis, uji setelah pembaruan, dan rollback otomatis. Sudah berjalan di Windows; menunggu Full Test
+- [ ] Rollback manual lewat tombol dan `--rollback`. Sudah berjalan di Windows; menunggu Full Test
+- [ ] Panel dapat memperbarui dirinya sendiri di Windows dan macOS. Windows sudah; macOS belum dicoba di Mac sungguhan
+- [x] Perbaiki `dependabot.yml` dan `SECURITY.md` yang masih templat
 - [ ] Tes penolakan: manifest palsu, berkas rusak, versi lebih rendah, unduhan terputus, migrasi gagal, disk penuh, aplikasi baru tidak menyala, dan proses dimatikan di tiap langkah
 
 **Selesai bila** versi lama diperbarui ke versi baru di Windows, Linux, dan macOS, dan setiap skenario tes penolakan berakhir dengan versi lama tetap berjalan dan data utuh.

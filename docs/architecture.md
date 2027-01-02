@@ -1,6 +1,6 @@
 # Architecture
 
-> The server, the launcher core, the panel, and a small CLI exist. Updates are still a design.
+> The server, the launcher core, the panel, and the CLI exist, and JournalDock can update itself.
 
 ## Package contents
 

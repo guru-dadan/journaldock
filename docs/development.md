@@ -41,6 +41,7 @@ On Linux, the same program is called `journaldock`. Windows and macOS would trea
 - `cargo test -p journaldock-launcher` doesn't need a database.
 - `cargo test` needs MySQL 9.7 and a `DATABASE_URL` that points to an existing database used only for tests. Its user must be allowed to create databases.
 - `.github/scripts/service.sh` tries the systemd service on Ubuntu in CI. It uses `sudo`, adds a user, and writes to `/opt`, so don't run it on a computer you care about. CI can't restart its computer, so that still has to be tried by hand.
+- `.github/scripts/update.sh` builds two versions with a test key and updates from one to the other, with a changed package, a version that doesn't work, a kill halfway, and the way back. `build` changes the versions in `Cargo.toml` for a moment, so run it in a copy of the repository.
 - `.github/scripts/server.sh` moves the data of a package to MySQL 9.7 in a container and back, and checks that MySQL 8.4 and MariaDB are refused. It needs Docker.
 - `tests/translations.rs` fails when a text has no Indonesian translation in `lang/id.json`.
 
@@ -67,9 +68,39 @@ Releases are built by [release.yml](../.github/workflows/release.yml), which reu
     git push origin v0.0.1
     ```
 
-If every system passes, the workflow publishes a GitHub pre-release with the archives, `SHA256SUMS`, and a build attestation. Its text comes from [release-notes.md](../packaging/release-notes.md). Never reuse a tag that has been published; raise the version instead.
+4. If every system passes, the workflow publishes a GitHub pre-release with the archives, `SHA256SUMS`, `manifest.json`, and a build attestation. No installation offers it yet.
+5. Get the tag and sign the release on your own computer. This downloads every package and compares it with the manifest, shows a summary, and asks for the password of the key:
 
-Signed manifests and updates are planned in [Backup and updates](backup-and-updates.md).
+    ```sh
+    git fetch --tags
+    cargo run --release -p journaldock-sign -- sign v0.0.1 --key FILE
+    ```
+
+6. On GitHub, edit the release: add the `manifest.json.minisig` that was made, turn off **Set as a pre-release**, and turn on **Set as the latest release**. From then on, older versions offer the update. `cargo run --release -p journaldock-sign -- check` shows what they see.
+
+The text of the release comes from [release-notes.md](../packaging/release-notes.md). Never reuse a tag that has been published; raise the version instead.
+
+Raise `minimum` in [manifest.mjs](../packaging/manifest.mjs) only when a version can't use the data of an older one directly.
+
+### The signing key
+
+Do this once, before the first release. Without a public key the release workflow stops, and the update button stays hidden.
+
+```sh
+cargo run --release -p journaldock-sign -- new-key FILE
+```
+
+- `FILE` must be outside the repository, for example on a USB drive. The tool refuses a folder inside one. It asks for a password of at least 12 characters.
+- Commit the changed `launcher/core/update-key.pub`. That half is public.
+- Keep two copies of `FILE` in different places, and the password somewhere else. Never put them on GitHub, in a log, or in a chat with an AI agent.
+- **A lost key can't be replaced.** Installations only accept updates signed with the key they were built with.
+
+### How updates work inside
+
+- `launcher/core/src/release.rs` reads the signed manifest, `programs.rs` exchanges the files, and `update.rs` leads the whole change. Its record is in `update/` next to the programs (`.JournalDock-update` on macOS).
+- The rule after an interruption is simple: a change that isn't marked as done is undone.
+- The new version tries itself: the old one starts it with `--internal-update`. **Two versions work together here, so keep the record and these arguments compatible.**
+- For trying updates, `JOURNALDOCK_TEST_UPDATES="KEY ADDRESS"` at build time replaces the key and the address. Releases are built without it, and CI checks that.
 
 To make the same files on your own computer, run `node packaging/archive.mjs` after building a package. On Windows this also builds the installer when [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed. It refuses a folder that has already been installed, because that holds passwords.
 

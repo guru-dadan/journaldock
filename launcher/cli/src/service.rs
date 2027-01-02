@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::service::{self, Service};
-use journaldock_launcher::{Error, Result, supervisor};
+use journaldock_launcher::{Error, Result, supervisor, update};
 
 use crate::message;
 
@@ -15,7 +15,7 @@ use crate::message;
 pub const SHOW_ADDRESS: &str = "--internal-show-address";
 
 /// Commands that stop or start JournalDock on the way.
-const STOPPING: [&str; 8] = [
+const STOPPING: [&str; 9] = [
     "--start",
     "--stop",
     "--quit",
@@ -24,6 +24,7 @@ const STOPPING: [&str; 8] = [
     "--set-db-port",
     "--set-memory",
     "--restore",
+    "--rollback",
 ];
 
 fn stops(command: &str, arguments: &[OsString]) -> bool {
@@ -31,24 +32,34 @@ fn stops(command: &str, arguments: &[OsString]) -> bool {
         .get(1)
         .is_some_and(|action| action == "use-server" || action == "use-bundled");
 
-    STOPPING.contains(&command) || command == "--database" && moves
+    let updates = command == "--update" && !arguments.iter().any(|argument| argument == "--check");
+
+    STOPPING.contains(&command) || command == "--database" && moves || updates
+}
+
+/// Ask for sudo when a command or an interrupted update needs it.
+pub fn ensure_allowed(command: &str, arguments: &[OsString]) -> Result<()> {
+    if service::is_root() || service::is_internal() || command == "--run" {
+        return Ok(());
+    }
+
+    let paths = Paths::discover()?;
+    let registered = Service::find().is_some_and(|service| service.belongs_to(&paths));
+    if command == "--remove-service" || registered && (stops(command, arguments) || update::is_pending(&paths)) {
+        return Err(needs_sudo(&paths, arguments));
+    }
+
+    Ok(())
 }
 
 /// Handle a command that concerns the service. Returns nothing when it should run as usual.
 pub fn handle(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>> {
-    if service::is_internal() || matches!(command, "" | "--help" | "--version" | "--run") {
+    if !service::is_root() || service::is_internal() || matches!(command, "" | "--help" | "--version" | "--run") {
         return Ok(None);
     }
 
     let paths = Paths::discover()?;
     let service = Service::find().filter(|service| service.belongs_to(&paths));
-
-    if !service::is_root() {
-        if command == "--remove-service" || service.is_some() && stops(command, arguments) {
-            return Err(needs_sudo(&paths, arguments));
-        }
-        return Ok(None);
-    }
 
     match (command, service) {
         ("--install", _) => install(&paths, arguments).map(Some),
@@ -61,6 +72,8 @@ pub fn handle(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>>
         (_, None) => Err(message(
             "JournalDock does not run as root. Register it as a service with --install, or use this command without sudo.",
         )),
+        // These only work on the data as the service's user...
+        ("--update" | "--rollback", Some(_)) => Ok(None),
         ("--start", Some(service)) => start(&paths, &service.user).map(Some),
         ("--stop" | "--quit", Some(_)) => {
             service::stop()?;

@@ -1,6 +1,6 @@
 # Backup and updates
 
-> Backup and restore work. Updates are still a design, and so are the parts marked *planned*.
+> Backup, restore, and updates work. The parts marked *planned* are still a design.
 
 ## Backup
 
@@ -37,27 +37,43 @@ Click **Restore a backup** in the panel, or run `journaldock --restore FILE`. Th
 
 The ports and database passwords of the computer stay the same. To move to another computer, install JournalDock there and restore the backup.
 
-## Updates through GitHub
+## Updates
 
-The repository is public, so GitHub Releases can be used without an extra server.
+JournalDock looks for a new version on GitHub when the panel opens, and once a day after that. It only downloads two small files for this, and sends nothing about your journals. Without internet it stays silent. **A new version is never installed without your approval.**
 
-1. A version tag triggers GitHub Actions, which builds the Windows, macOS, and Linux packages. Apple notarization of the macOS package follows once there is a developer account.
-2. Every release has a manifest: the version, the SHA-256 of each file, and the MySQL version it needs. The manifest is signed on the key holder's computer before the release is published.
-3. The application reads the latest manifest and tells the user about a new version. **Installing always waits for the user's approval.**
-4. Once approved: download, check the signature and SHA-256, stop the services, back up, replace `app/`, migrate, then test.
-5. If any step fails, the old version is restored automatically.
-
-### Going back to the previous version
-
-| | Automatic | Manual |
+| | Panel | Command |
 | --- | --- | --- |
-| When | The update fails at any step | The update succeeded, but the user wants to go back |
-| How | No user action | A button in the panel, or `--rollback` |
-| Data | Nothing is lost, because the site hasn't reopened yet | Data entered after the update is lost |
+| Look for a new version | By itself | `journaldock --update --check` |
+| Update | **Update**, and confirm | `journaldock --update` |
+| Go back to the version before | **Settings**, then **Go back to version …** | `journaldock --rollback` |
 
-- Updates don't delete or overwrite journal files, so a rollback doesn't need to restore them.
-- Migrations only go forward, so going back means restoring both the program **and** the database from before the update.
-- A manual rollback shows when its backup was made and asks for confirmation. The current state is backed up first.
-- The previous version is kept until the next update succeeds.
-- Update progress is recorded on disk. If the power fails halfway, the next start completes the rollback before running the site.
-- After a rollback, the panel and CLI explain the cause and where the logs are.
+The command is `journaldock-cli` on Windows and macOS. When JournalDock [runs as a service](panel-and-cli.md#starting-with-a-linux-server), put `sudo` before it. `--yes` skips the question.
+
+### What happens
+
+1. The new version is downloaded and checked while the site still runs. It must be [signed by the makers of JournalDock](security.md#signed-updates).
+2. The site stops. The database and the settings are saved as `data/backups/before-update-….zip`, and the bundled database is also copied as it is.
+3. The program files are replaced.
+4. The new version updates the database, and its pages are tried on an address that no visitor knows. No email is sent meanwhile.
+5. Only when all of that works does the site open again.
+
+**If any step fails, the old version and all data come back by themselves**, and JournalDock tells why. Nothing is lost, because nobody could use the site meanwhile. If the computer stops halfway, the same happens the next time JournalDock starts.
+
+Journal files aren't part of this. An update never changes them, so they aren't copied either. For your own safety copy, [make a backup](#backup).
+
+An update needs free disk space for about twice the database. This is checked first.
+
+### Going back later
+
+You can also go back when the update worked but you don't like the new version.
+
+- The database returns to the moment of the update. **Everything that was changed in it since then is lost**, except in `data/backups/before-rollback-….zip`, which is made first. That backup belongs to the newer version, so you can only restore it after updating again.
+- Journal files that were added since then stay.
+- You can go back one version, until the next update succeeds. The older version and its `before-update` backup are removed then. Backups that you made yourself are never removed.
+
+### When updating isn't possible
+
+- **On a Mac**, move JournalDock to the Applications folder first. It can't update itself from the `.dmg`. macOS may also refuse to let an application replace itself. In that case the old version comes back; download the new one from GitHub and replace JournalDock in Applications. This has only been tried on GitHub's test machines.
+- **On Linux**, the programs must belong either to root, in a folder that only root can change, or to the user of the service.
+- The list of installed apps in Windows keeps showing the version that was first installed. **About** in the panel shows the real one.
+- An update doesn't replace MySQL yet.

@@ -2066,6 +2066,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
+
+[[package]]
 name = "ctor"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4237,7 +4243,7 @@ name = "journaldock-cli"
 version = "0.0.1"
 dependencies = [
  "journaldock-launcher",
- "rpassword",
+ "rpassword 8.0.0",
 ]
 
 [[package]]
@@ -4253,6 +4259,8 @@ dependencies = [
  "junction",
  "libc",
  "liblzma",
+ "minisign",
+ "minisign-verify",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -4290,6 +4298,17 @@ dependencies = [
  "thiserror 2.0.30",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "journaldock-sign"
+version = "0.0.1"
+dependencies = [
+ "journaldock-launcher",
+ "minisign",
+ "rpassword 8.0.0",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5365,6 +5384,25 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "minisign"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71ba2fcd5f16feb2204d1cc9c585d5fcff5adbd02101ce6dc94e27d2fa2a51d3"
+dependencies = [
+ "ct-codecs",
+ "getrandom 0.4.4",
+ "rpassword 7.5.5",
+ "scrypt",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
 
 [[package]]
 name = "miniz_oxide"
@@ -6954,6 +6992,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rpassword"
+version = "7.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

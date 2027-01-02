@@ -51,6 +51,10 @@ Filename: "{app}\JournalDock.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Fl
 ; Downloaded again when needed. The data is in another folder, and only removed after asking.
 Type: filesandordirs; Name: "{app}\mysql"
 Type: filesandordirs; Name: "{app}\app"
+; An update can bring files that the installer did not know.
+Type: filesandordirs; Name: "{app}\docs"
+Type: filesandordirs; Name: "{app}\licenses"
+Type: filesandordirs; Name: "{app}\update"
 
 [Code]
 // A line must not start with #13, because Inno Setup would read it as one of its own directives.

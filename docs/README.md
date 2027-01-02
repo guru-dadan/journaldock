@@ -28,7 +28,6 @@ Still to be written:
 | Guide | Phase |
 | --- | --- |
 | Installing on Windows, Linux, and macOS | 1 |
-| Updating and going back to an older version | 2 |
 | Site administrators and journal managers | 3 |
 | Authors | 4 |
 | Editors and reviewers | 5 |

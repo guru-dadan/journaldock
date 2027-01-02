@@ -55,4 +55,4 @@ strip = true
 lto = "thin"
 
 [workspace]
-members = ["launcher/core", "launcher/cli", "launcher/panel"]
+members = ["launcher/core", "launcher/cli", "launcher/panel", "launcher/sign"]

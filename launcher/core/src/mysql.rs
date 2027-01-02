@@ -354,15 +354,21 @@ pub fn stop(mut server: Process, paths: &Paths, config: &Config, secrets: &Secre
         return;
     }
 
+    let _ = shut_down(paths, config, secrets);
+    if !server.wait(STOP_LIMIT) {
+        server.kill();
+    }
+}
+
+/// Ask the bundled server to stop. Only the one of this installation knows the password.
+pub(crate) fn shut_down(paths: &Paths, config: &Config, secrets: &Secrets) -> Result<bool> {
     let root = Place {
         user: "root".into(),
         password: secrets.database_root_password.clone(),
         ..Place::bundled(config, secrets)
     };
-    let _ = admin(paths, &root, "shutdown");
-    if !server.wait(STOP_LIMIT) {
-        server.kill();
-    }
+
+    admin(paths, &root, "shutdown")
 }
 
 /// Whether something that speaks the MySQL protocol answers on this port.

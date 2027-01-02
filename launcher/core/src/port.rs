@@ -1,6 +1,6 @@
 use std::net::{Ipv4Addr, TcpListener};
 
-use crate::{Result, known};
+use crate::{Context, Result, known};
 
 pub fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() && !system::is_used(port)
@@ -15,6 +15,14 @@ pub fn find_free(preferred: u16) -> Result<u16> {
             [preferred.to_string()],
         ),
     }
+}
+
+/// A free port that changes every time.
+pub(crate) fn any() -> Result<u16> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .context("No port is free on this computer.")
 }
 
 pub fn ensure_free(port: u16) -> Result<()> {

@@ -11,7 +11,7 @@ use crate::{Context, Error, Notice, Report, Result, Step, known, step};
 
 /// Give up when a connection stays open but sends nothing for this long.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
-const UNPACKABLE: &str = "The MySQL package cannot be unpacked. Delete it from data/downloads, then try again.";
+const UNPACKABLE: &str = "The package cannot be unpacked. Download it again.";
 
 /// Download `urls` in turn into `target`, continuing a partial file, and accept only `sha256`.
 pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) -> Result<()> {
@@ -20,7 +20,7 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) 
     }
 
     let partial = target.with_extension("part");
-    let mut last = Error::known("MySQL has no download address.", []);
+    let mut last = Error::known("There is no address to download from.", []);
 
     for url in urls {
         match transfer(url, &partial, report) {
@@ -40,6 +40,11 @@ pub fn fetch(urls: &[String], target: &Path, sha256: &str, report: &mut Report) 
     }
 
     Err(last)
+}
+
+/// Download a file that something else checks.
+pub fn get(url: &str, target: &Path, report: &mut Report) -> Result<()> {
+    transfer(url, target, report)
 }
 
 fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
@@ -117,7 +122,7 @@ fn transfer(url: &str, partial: &Path, report: &mut Report) -> Result<()> {
 
 fn interrupted<T>(reason: impl ToString) -> Result<T> {
     known(
-        "MySQL could not be downloaded. Check the internet connection, then try again to continue. ({})",
+        "The download stopped. Check the internet connection, then try again to continue. ({})",
         [reason.to_string()],
     )
 }

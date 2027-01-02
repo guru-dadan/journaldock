@@ -9,7 +9,10 @@ use journaldock_launcher::config::{Config, Memory, Server};
 use journaldock_launcher::language::{Language, fill};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::supervisor::{self, Status};
-use journaldock_launcher::{Context, Error, Notice, Result, Step, backup, control, known, locked, moving, server};
+use journaldock_launcher::update::{self, Direct, Site};
+use journaldock_launcher::{
+    Context, Error, Notice, Result, Step, backup, control, known, locked, moving, release, server,
+};
 use slint::{ComponentHandle, Weak};
 
 slint::include_modules!();
@@ -20,6 +23,8 @@ struct Work {
     busy: AtomicBool,
     cancelled: AtomicBool,
     quitting: AtomicBool,
+    /// Whether another version has taken the place of this one.
+    replaced: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -32,6 +37,8 @@ struct App {
     last: Arc<Mutex<Option<Status>>>,
     /// The file to restore once the user confirms.
     backup: Arc<Mutex<Option<PathBuf>>>,
+    /// The newest version, once that is known.
+    offer: Arc<Mutex<Option<release::Offer>>>,
 }
 
 pub fn main() {
@@ -51,7 +58,17 @@ fn open_panel(language: Language) -> Result<()> {
     let paths = Paths::discover()?;
     supervisor::create_folders(&paths)?;
     let control = supervisor::panel_control_file(&paths);
-    let Some(_only) = supervisor::lock_file(&supervisor::panel_lock_file(&paths))? else {
+    let lock = || supervisor::lock_file(&supervisor::panel_lock_file(&paths));
+    let mut only = lock()?;
+    // The panel from before an update needs a moment to close...
+    let updated = std::env::args().any(|argument| argument == update::AFTER_ARGUMENT);
+    let mut patience = if updated { 150 } else { 0 };
+    while only.is_none() && patience > 0 {
+        sleep(Duration::from_millis(100));
+        only = lock()?;
+        patience -= 1;
+    }
+    let Some(only) = only else {
         return control::ask(&control, "show");
     };
 
@@ -72,6 +89,7 @@ fn open_panel(language: Language) -> Result<()> {
         tray: tray.as_weak(),
         last: Arc::default(),
         backup: Arc::default(),
+        offer: Arc::default(),
     };
     connect(&app, &window, &tray);
 
@@ -99,9 +117,31 @@ fn open_panel(language: Language) -> Result<()> {
         }
     });
 
+    if release::is_available() {
+        let looker = app.clone();
+        spawn(move || {
+            loop {
+                looker.look_for_update();
+                sleep(Duration::from_secs(24 * 60 * 60));
+            }
+        });
+    }
+    if update::is_pending(&app.paths) {
+        app.run("Putting everything back as it was...", |_| Ok(()));
+    } else if updated {
+        app.show_message(supervisor::last_failure(&app.paths));
+    }
+
     window.show().map_err(broken)?;
     tray.show().map_err(broken)?;
-    slint::run_event_loop_until_quit().map_err(broken)
+    slint::run_event_loop_until_quit().map_err(broken)?;
+    drop(only);
+
+    // Another version is installed now...
+    match app.work.replaced.load(Ordering::SeqCst) {
+        true => update::open_panel(&app.paths),
+        false => Ok(()),
+    }
 }
 
 fn broken(error: slint::PlatformError) -> Error {
@@ -159,6 +199,9 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
             let memory = Memory::ALL.iter().position(|memory| *memory == config.database.memory);
             window.set_memory(memory.unwrap_or(0) as i32);
         }
+        let previous = update::previous(&app.paths);
+        window.set_previous(previous.as_ref().map_or("", |previous| &previous.version).into());
+        window.set_previous_time(previous.as_ref().map_or("", |previous| &previous.time).into());
         window.set_page(1);
     }));
     let saver = app.clone();
@@ -201,6 +244,14 @@ fn connect(app: &App, window: &Panel, tray: &Tray) {
             Ok(())
         });
     });
+
+    window.on_update_program(on(App::update));
+    window.on_go_back(on(App::go_back));
+    window.on_open_notes(on(|app| {
+        if let Some(offer) = app.offer() {
+            app.report(open_in_browser(&release::notes(&offer.version)));
+        }
+    }));
 
     let changer = app.clone();
     window.on_change_password(move |email| {
@@ -385,6 +436,77 @@ impl App {
         });
     }
 
+    fn offer(&self) -> Option<release::Offer> {
+        self.offer.lock().ok()?.clone()
+    }
+
+    /// Without internet this stays silent, because nobody asked for it.
+    fn look_for_update(&self) {
+        let Some(offer) = update::look_quietly() else {
+            return;
+        };
+        let version = offer.version.clone();
+        if let Ok(mut known) = self.offer.lock() {
+            *known = Some(offer);
+        }
+        let _ = self
+            .window
+            .upgrade_in_event_loop(move |window| window.set_update(version.into()));
+    }
+
+    fn update(&self) {
+        let Some(offer) = self.offer() else {
+            return;
+        };
+        self.window.unwrap().set_page(0);
+        self.run("Downloading the new version...", move |app| {
+            update::prepare(&app.paths, &offer, &mut app.progress())?;
+            app.change(|site| update::install(&app.paths, site, &mut app.progress()))
+        });
+    }
+
+    fn go_back(&self) {
+        self.window.unwrap().set_page(0);
+        self.run("Saving...", |app| {
+            app.change(|site| update::go_back(&app.paths, site, &mut app.progress()))
+        });
+    }
+
+    /// Change to another version, and make way for its panel.
+    fn change(&self, work: impl FnOnce(&mut dyn Site) -> Result<String>) -> Result<()> {
+        let mut site = Direct::from_panel();
+        work(&mut site)?;
+
+        self.work.replaced.store(true, Ordering::SeqCst);
+        if !self.work.quitting.load(Ordering::SeqCst) {
+            self.show_step("Starting...", -1.0, false);
+            // The new panel shows why it did not start...
+            if let Err(error) = site.start(&self.paths) {
+                supervisor::log(&self.paths, &error.to_string());
+            }
+        }
+        let _ = slint::quit_event_loop();
+
+        Ok(())
+    }
+
+    /// Put back what an interrupted update left behind. Returns whether this panel has to make way.
+    fn recover(&self) -> Result<bool> {
+        let mut site = Direct::from_panel();
+        let Some(notice) = update::recover(&self.paths, &mut site, &mut self.progress())? else {
+            return Ok(false);
+        };
+
+        rfd::MessageDialog::new()
+            .set_title("JournalDock")
+            .set_description(notice.translated(self.language))
+            .show();
+        self.work.replaced.store(true, Ordering::SeqCst);
+        let _ = slint::quit_event_loop();
+
+        Ok(true)
+    }
+
     /// Show each step in the window, and stop when the user cancels.
     fn progress(&self) -> impl FnMut(Step) -> bool {
         let app = self.clone();
@@ -396,7 +518,7 @@ impl App {
             let now = (step.to_string(), step.percent());
             if !cancelled && shown.as_ref() != Some(&now) {
                 let progress = now.1.map_or(-1.0, |percent| percent as f32 / 100.0);
-                app.show_step(&now.0, progress, step != Step::Preparing);
+                app.show_step(&now.0, progress, step.is_cancellable());
                 shown = Some(now);
             }
 
@@ -457,7 +579,12 @@ impl App {
 
         let app = self.clone();
         spawn(move || {
-            let result = work(&app);
+            let result = match update::is_pending(&app.paths) {
+                true => app
+                    .recover()
+                    .and_then(|replaced| if replaced { Ok(()) } else { work(&app) }),
+                false => work(&app),
+            };
             app.work.busy.store(false, Ordering::SeqCst);
             app.refresh();
             app.report(result);

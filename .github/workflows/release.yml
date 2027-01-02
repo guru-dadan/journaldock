@@ -21,6 +21,14 @@ jobs:
                   if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; fi
                   node packaging/version.mjs ${tag:+"$tag"}
 
+            - name: Make sure that this version can be updated later
+              if: github.ref_type == 'tag'
+              run: |
+                  if [ ! -s launcher/core/update-key.pub ]; then
+                      echo '::error::launcher/core/update-key.pub is empty. Make a key first, as docs/development.md explains.'
+                      exit 1
+                  fi
+
     packages:
         name: Full Test
         needs: version
@@ -47,13 +55,16 @@ jobs:
             - name: List the checksums
               working-directory: files
               run: |
-                  test "$(ls | wc -l)" -eq 5
+                  test "$(ls | wc -l)" -eq 7
+                  test "$(node ../packaging/manifest.mjs "${GITHUB_REF_NAME#v}" . | wc -l)" -eq 4
                   sha256sum * | tee ../SHA256SUMS
                   mv ../SHA256SUMS .
 
             - uses: actions/attest-build-provenance@v4
               with:
-                  subject-path: files/JournalDock-*
+                  subject-path: |
+                      files/JournalDock-*
+                      files/manifest.json
 
             - name: Publish the test version
               env:

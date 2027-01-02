@@ -1,6 +1,6 @@
 # Panel and CLI
 
-> **What works now:** the panel with one-click start, stop, settings, moving the database, changing a password, backup, and restore, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--set-memory`, `--database`, `--reset-password`, `--backup`, and `--restore`. On Linux, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
+> **What works now:** the panel with one-click start, stop, settings, moving the database, changing a password, backup, restore, and updates, and the commands `--install`, `--start`, `--stop`, `--restart`, `--quit`, `--status`, `--check-config`, `--set-port`, `--set-db-port`, `--set-memory`, `--database`, `--reset-password`, `--backup`, `--restore`, `--update`, and `--rollback`. On Linux, the systemd service and `--remove-service` work too. Everything marked *planned* below is still a design, and so are the other commands.
 
 ## Windows and macOS panel
 
@@ -22,14 +22,14 @@ Later, **Start** only does steps 3 and 4. Someone without internet can choose a 
 On Windows, JournalDock comes as an installer or as a ZIP with the same contents. Neither includes MySQL.
 
 - The installer needs no administrator rights. It asks for a folder (`C:\JournalDock` unless you change it), puts everything there, adds shortcuts, and lets only you and administrators open the folder.
-- It refuses to install over an existing JournalDock. Back up, uninstall, and install the new version instead, until updates work.
+- It refuses to install over an existing JournalDock. Use **Update** in the panel instead.
 - The uninstaller stops JournalDock and asks whether to delete the data as well. If you don't choose that, the `data` folder stays, and installing into the same folder uses it again.
 
 On macOS, drag JournalDock from the `.dmg` to Applications. Its data is in `~/Library/Application Support/JournalDock/`, and stays there when the application is deleted.
 
 ### Contents
 
-The panel shows whether the database, the application, and the background workers run, and on which ports. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Settings** (ports and memory), **Database** ([another server](database.md)), **Change a password**, **Open logs**, and **About**.
+The panel shows whether the database, the application, and the background workers run, and on which ports. Its buttons are **Start** or **Stop**, **Open in browser**, **Back up**, **Restore a backup**, **Settings** (ports and memory), **Database** ([another server](database.md)), **Change a password**, **Open logs**, and **About**. When there is a new version, **Update** appears at the top. After an update, **Settings** has a button to [go back](backup-and-updates.md#going-back-later).
 
 *Planned:*
 
@@ -37,7 +37,6 @@ The panel shows whether the database, the application, and the background worker
 | --- | --- | --- |
 | Storage | Active location, free space when known, and the last test result | Change location, Test connection |
 | Backup | Time and size of the last backup | Open folder |
-| Updates | Current version, latest version, and the last update's result | Check, Update, Go back to the previous version |
 
 When something fails, the panel says what happened and what you can do, in the language of the system. **Open logs** appears under the message when the logs explain more. See [Troubleshooting](troubleshooting.md).
 
@@ -55,7 +54,7 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | --- | --- |
 | `journaldock --install` | Download the database, and prepare the data. With `sudo` on Linux, also [start with the computer](#starting-with-a-linux-server) |
 | `journaldock --remove-service` | Undo that on Linux. The program and its data stay |
-| `journaldock --update` | Check, back up, update, and test |
+| `journaldock --update [--check] [--yes]` | [Update](backup-and-updates.md#updates) to the newest version, or only look for it with `--check` |
 | `journaldock --status` | Status of the database, application, workers, and ports |
 | `journaldock --start`, `--stop`, `--restart` | Control the services |
 | `journaldock --set-port 8080` | Change the application's port |
@@ -68,7 +67,7 @@ On Windows and macOS the program is called `journaldock-cli`, because those syst
 | `journaldock --backup [--password] [file]`, `--restore <file>` | [Back up and restore](backup-and-updates.md). `--password` asks for a password that protects the file, and `--restore` asks for it again. `--restore` also asks whether to replace the data; `--yes` skips that question |
 | `journaldock --reset-password EMAIL` | Show a link that lets this user choose a new password, once, within 30 minutes |
 | `journaldock --quit` | Stop everything and close the panel |
-| `journaldock --rollback` | Go back to the version before the update |
+| `journaldock --rollback [--yes]` | Go back to the version and the data from before the last update |
 
 Passwords are typed without being shown. A script can send one through the standard input, but not as an argument, because other programs could see it there.
 
@@ -86,7 +85,7 @@ The queue worker and the scheduler do work that visitors don't wait for. When on
 
 - **The service never runs as root.** It runs as the person who typed `sudo`. If you are signed in as root, it gets its own user, `journaldock`. That user can't read `/root`, so put the folder somewhere else, such as `/opt`.
 - Only `data/` and `mysql/` are given to that user. The only file outside the folder is `/etc/systemd/system/journaldock.service`.
-- From then on, commands that stop or start JournalDock need `sudo`: `--start`, `--stop`, `--restart`, `--set-port`, `--set-db-port`, and `--restore`. Without it they do nothing, and show the right command.
+- From then on, commands that stop or start JournalDock need `sudo`: `--start`, `--stop`, `--restart`, `--set-port`, `--set-db-port`, `--restore`, `--update`, and `--rollback`. Without it they do nothing, and show the right command.
 - One server can have one JournalDock service. It can hold many journals.
 - After moving the folder, run `sudo ./journaldock --install` again.
 - Before deleting the folder, run `sudo ./journaldock --remove-service`.

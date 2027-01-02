@@ -20,7 +20,7 @@ Open the link that it shows. JournalDock then also starts with the server. Stop 
 ## Good to know
 
 - The files aren't signed by Microsoft or Apple yet, so Windows and macOS may warn about them or block them. On a Mac, check the file as described below, then run `xattr -dr com.apple.quarantine /Applications/JournalDock.app`.
-- It can't update itself. To change versions, make a backup, uninstall, install the new version, and restore the backup.
+- To change to a newer version later, click **Update** in the panel, or use `--update`. Your data is saved first, and comes back with the old version if the new one doesn't work.
 - It has not been tried on a Mac outside GitHub's test machines.
 
 ## Check your download

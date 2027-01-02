@@ -13,10 +13,13 @@ pub mod mysql;
 pub mod paths;
 pub mod port;
 pub mod process;
+mod programs;
+pub mod release;
 pub mod server;
 #[cfg(target_os = "linux")]
 pub mod service;
 pub mod supervisor;
+pub mod update;
 mod worker;
 
 use std::path::Path;
@@ -88,6 +91,9 @@ pub struct Notice {
     /// A sentence after the text, when the system refused something.
     #[serde(default)]
     cause: Option<String>,
+    /// A last sentence, about what happened to the data.
+    #[serde(default)]
+    ending: Option<String>,
     /// Whether the logs explain more.
     #[serde(default)]
     pub log: bool,
@@ -99,16 +105,22 @@ impl Notice {
             text: text.into(),
             values: values.into_iter().collect(),
             cause: None,
+            ending: None,
             log: false,
         }
+    }
+
+    pub(crate) fn ending_with(mut self, text: &str) -> Self {
+        self.ending = Some(text.into());
+        self
     }
 
     pub fn translated(&self, language: Language) -> String {
         let values: Vec<_> = self.values.iter().map(|value| language.translate(value)).collect();
         let mut text = fill(&language.translate(&self.text), &values);
-        if let Some(cause) = &self.cause {
+        for sentence in self.cause.iter().chain(&self.ending) {
             text.push(' ');
-            text.push_str(&language.translate(cause));
+            text.push_str(&language.translate(sentence));
         }
 
         text
@@ -136,13 +148,29 @@ pub enum Step {
     TestingServer,
     CopyingDatabase,
     Comparing,
+    DownloadingUpdate { done: u64, total: u64 },
+    CheckingUpdate,
+    UnpackingUpdate,
+    Stopping,
+    Replacing,
+    Trying,
+    GoingBack,
 }
 
 impl Step {
+    /// Whether the user can still stop here, without leaving something half done.
+    pub fn is_cancellable(self) -> bool {
+        !matches!(
+            self,
+            Self::Preparing | Self::Stopping | Self::Replacing | Self::Trying | Self::GoingBack
+        )
+    }
+
     /// How far this step is, when that can be measured.
     pub fn percent(self) -> Option<u64> {
         match self {
             Self::Downloading { done, total }
+            | Self::DownloadingUpdate { done, total }
             | Self::SavingFiles { done, total }
             | Self::CheckingBackup { done, total }
             | Self::RestoringFiles { done, total } => (done * 100).checked_div(total).map(|percent| percent.min(100)),
@@ -167,6 +195,13 @@ impl std::fmt::Display for Step {
             Self::TestingServer => "Testing the server...",
             Self::CopyingDatabase => "Copying the database...",
             Self::Comparing => "Comparing both databases...",
+            Self::DownloadingUpdate { .. } => "Downloading the new version...",
+            Self::CheckingUpdate => "Checking the new version...",
+            Self::UnpackingUpdate => "Unpacking the new version...",
+            Self::Stopping => "Stopping...",
+            Self::Replacing => "Replacing the program...",
+            Self::Trying => "Trying whether everything works...",
+            Self::GoingBack => "Putting everything back as it was...",
         })
     }
 }

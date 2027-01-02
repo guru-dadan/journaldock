@@ -42,9 +42,6 @@ path = "data/files"         # for local; may be another folder or a NAS
 # bucket = "my-journal"
 # region = "auto"
 # endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
-
-[updates]
-check = true                # only checks; installing always waits for approval
 ```
 
 Database passwords and cloud keys are in `secrets.toml`, so `journaldock.toml` is safe to share when you ask for help.

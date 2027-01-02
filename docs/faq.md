@@ -53,6 +53,10 @@ Not yet. You can create journals with a public page. Submissions, peer review, a
 
 The message says what happened and what you can do. [Troubleshooting](troubleshooting.md) explains the common ones, and where to find the details.
 
+## How do I update, and is that safe for my data?
+
+Click **Update** in the panel when it says that there is a new version, or run `journaldock --update`. The data is saved first, and the new version is tried before visitors can use it. If something doesn't work, the old version and all data come back by themselves. See [Updates](backup-and-updates.md#updates).
+
 ## How do I remove it?
 
 - **Windows, with the installer:** uninstall it like any other program. It asks whether to delete your data too.

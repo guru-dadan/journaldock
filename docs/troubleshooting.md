@@ -35,7 +35,7 @@ Usually a virus scanner, a file explorer, or a sync program such as OneDrive has
 
 A file of JournalDock is gone, often because a virus scanner put it in quarantine. Restore it there, or unpack the same version of JournalDock again over the folder. Your data is in `data` and isn't part of the package, but back up that folder first.
 
-### MySQL could not be downloaded
+### The download stopped
 
 Try again; the download continues where it stopped. If the network blocks the official MySQL server, download the package on another computer, and choose **Use a downloaded MySQL file**. See [Database](database.md#bundled-database).
 
@@ -43,9 +43,21 @@ Try again; the download continues where it stopped. If the network blocks the of
 
 The MySQL file isn't exactly the one that this version of JournalDock knows. Download it again from the official MySQL server, in the version and type that [Database](database.md#bundled-database) names.
 
+### The version from before is back
+
+An update didn't work, so JournalDock undid it. Your data is as it was before. The message starts with the reason. Try again later, or [report the problem](#it-still-doesnt-work) with the last lines of the log.
+
+### The update is not signed by the makers of JournalDock
+
+Something between GitHub and your computer changed the file, or the release is being replaced at this moment. Try again in an hour, and on another network. Never install a package from elsewhere because of this message.
+
+### An update was interrupted
+
+Open the panel, or run any command such as `journaldock --start`. The old version and its data come back first.
+
 ### There is not enough disk space
 
-A backup needs about as much room as the data, and a restore about twice the backup. Make room, or move old backups from `data/backups` to another disk.
+A backup needs about as much room as the data, a restore about twice the backup, and an update about twice the database. Make room, or move old backups from `data/backups` to another disk.
 
 ### The database stopped while starting, or was not ready in time
 

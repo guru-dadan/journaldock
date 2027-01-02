@@ -93,7 +93,7 @@ impl Process {
 pub const INTERRUPT_ARGUMENT: &str = "--internal-interrupt";
 
 #[cfg(windows)]
-pub use windows::{accept_ctrl_c, send_ctrl_c};
+pub use windows::{accept_ctrl_c, keep_output_to_ourselves, send_ctrl_c};
 
 #[cfg(windows)]
 mod windows {

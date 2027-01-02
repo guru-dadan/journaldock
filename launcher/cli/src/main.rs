@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod service;
+mod update;
 
 use std::env;
 use std::ffi::OsString;
@@ -10,6 +11,7 @@ use std::process::ExitCode;
 use journaldock_launcher::config::{Config, Memory, Secrets, Server};
 use journaldock_launcher::paths::Paths;
 use journaldock_launcher::process::INTERRUPT_ARGUMENT;
+use journaldock_launcher::update::ARGUMENT;
 use journaldock_launcher::{Context, Error, Result, Step, backup, locked, moving, server, supervisor};
 
 const DATABASE_PASSWORD: &str = "Password of the database user: ";
@@ -34,6 +36,9 @@ const HELP: &str = "JournalDock
                                     which nobody can open without the password if you choose one
   --restore FILE [--yes]            Replace all data with a backup
   --reset-password EMAIL            Show a link for choosing a new password
+  --update [--check] [--yes]        Change to the newest version, or only look for it. Everything
+                                    is put back as it was when the new version does not work
+  --rollback [--yes]                Go back to the version and the data from before the last update
   --run                             Run until Ctrl+C is pressed
   --version                         Show the version
 
@@ -61,8 +66,11 @@ fn main() -> ExitCode {
     #[cfg(not(windows))]
     let _ = INTERRUPT_ARGUMENT;
 
-    #[cfg(target_os = "linux")]
-    match service::handle(&first, &arguments) {
+    if first == ARGUMENT {
+        let words: Vec<_> = arguments[1..].iter().map(|word| word.to_string_lossy()).collect();
+        return update::internal(&words.iter().map(AsRef::as_ref).collect::<Vec<_>>());
+    }
+    match prepare(&first, &arguments) {
         Ok(None) => {}
         Ok(Some(code)) => return code,
         Err(error) => {
@@ -103,6 +111,11 @@ fn main() -> ExitCode {
         ("--restore", 2) => restore(Path::new(&arguments[1]), false),
         ("--restore", 3) if arguments[2] == "--yes" => restore(Path::new(&arguments[1]), true),
         ("--reset-password", 2) => reset_password(&arguments[1]),
+        ("--update", 1) => update::update(false),
+        ("--update", 2) if arguments[1] == "--yes" => update::update(true),
+        ("--update", 2) if arguments[1] == "--check" => update::check(),
+        ("--rollback", 1) => update::go_back(false),
+        ("--rollback", 2) if arguments[1] == "--yes" => update::go_back(true),
         ("--version", 1) => {
             println!("JournalDock {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -123,6 +136,24 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What has to happen before a command, which may already complete it.
+fn prepare(command: &str, arguments: &[OsString]) -> Result<Option<ExitCode>> {
+    // These never change anything, and have to work while an update is running...
+    let harmless = ["", "--help", "--version", "--status"].contains(&command);
+    #[cfg(target_os = "linux")]
+    if !harmless {
+        service::ensure_allowed(command, arguments)?;
+    }
+    if !harmless && let Some(code) = update::before(arguments)? {
+        return Ok(Some(code));
+    }
+
+    #[cfg(target_os = "linux")]
+    return service::handle(command, arguments);
+    #[cfg(not(target_os = "linux"))]
+    Ok(None)
 }
 
 fn install(package: Option<PathBuf>) -> Result<()> {
