@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
@@ -123,9 +123,18 @@ fn interrupted<T>(reason: impl ToString) -> Result<T> {
 }
 
 pub fn verify(file: &Path, expected: &str) -> Result<()> {
-    let mut reader = File::open(file).at("{} cannot be opened.", file)?;
+    let input = File::open(file).at("{} cannot be opened.", file)?;
+    let mut reader = BufReader::with_capacity(256 * 1024, input);
     let mut hasher = Sha256::new();
-    std::io::copy(&mut reader, &mut hasher).at("{} cannot be read.", file)?;
+    loop {
+        let part = reader.fill_buf().at("{} cannot be read.", file)?;
+        if part.is_empty() {
+            break;
+        }
+        hasher.update(part);
+        let count = part.len();
+        reader.consume(count);
+    }
 
     if hex(&hasher.finalize()) == expected {
         return Ok(());
