@@ -8,6 +8,9 @@
 # Third-party reference code (GPL), never commit it
 /ref/
 
+# The private signing key of releases, never commit it
+/release/
+
 # Packages, and data from running JournalDock
 /dist/
 /data/

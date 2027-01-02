@@ -1,5 +1,7 @@
 //! Signs releases. Runs on the computer of the person who holds the key, and never on GitHub.
 
+mod publish;
+
 use std::error::Error;
 use std::fs;
 use std::io::IsTerminal;
@@ -15,6 +17,8 @@ const HELP: &str = "Signs JournalDock releases.
 
   new-key FILE [--public FILE]   Make the signing key, protected with a password. The public half goes
                                  into launcher/core/update-key.pub
+  release vVERSION [--key FILE]  Release a version: make the tag, wait for GitHub, sign, and announce it.
+                                 The key is release/journaldock.key unless you name another file
   sign vVERSION --key FILE       Download a release, check its files, and sign its manifest
   sign-file FILE --key FILE      Sign a manifest that is already here
   check                          Show what JournalDock finds when it looks for a new version
@@ -23,6 +27,8 @@ The password is asked for, or read from the standard input.";
 
 const PUBLIC_KEY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/update-key.pub");
 const LEAST: usize = 12;
+const OTHER_KEY: &str =
+    "This is another key than the one in launcher/core/update-key.pub, so JournalDock would refuse the update.";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -31,8 +37,14 @@ fn main() -> ExitCode {
     let result = match arguments[..] {
         ["new-key", file] => new_key(Path::new(file), Path::new(PUBLIC_KEY)),
         ["new-key", file, "--public", public] => new_key(Path::new(file), Path::new(public)),
+        ["release", version] => {
+            publish::root().and_then(|root| publish::publish(version, &root.join("release").join("journaldock.key")))
+        }
+        ["release", version, "--key", key] => publish::publish(version, Path::new(key)),
         ["sign", version, "--key", key] => sign_release(version, Path::new(key)),
-        ["sign-file", file, "--key", key] => sign(Path::new(file), Path::new(key)).map(|_| ()),
+        ["sign-file", file, "--key", key] => {
+            unlock(Path::new(key)).and_then(|secret| sign(Path::new(file), &secret).map(|_| ()))
+        }
         ["check"] => check(),
         _ => {
             println!("{HELP}");
@@ -65,8 +77,8 @@ fn new_key(file: &Path, public: &Path) -> Result<()> {
         .into());
     }
     let folder = file.parent().filter(|folder| !folder.as_os_str().is_empty());
-    if is_in_repository(folder.unwrap_or(Path::new(".")))? {
-        return Err("This folder belongs to a Git repository, where the key could be published by mistake. Choose another one, for example on a USB drive.".into());
+    if is_in_repository(folder.unwrap_or(Path::new(".")))? && !is_ignored(file) {
+        return Err("This folder belongs to a Git repository, where the key could be published by mistake. Use the folder release, which Git ignores, or one outside of it.".into());
     }
 
     let password = new_password()?;
@@ -125,13 +137,37 @@ fn is_in_repository(folder: &Path) -> Result<bool> {
     Ok(folder.ancestors().any(|folder| folder.join(".git").exists()))
 }
 
-/// Sign a release that GitHub has built, after looking at every file that the signature will vouch for.
+fn is_ignored(file: &Path) -> bool {
+    Command::new("git")
+        .args(["check-ignore", "--quiet"])
+        .arg(file)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 fn sign_release(tag: &str, key: &Path) -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    println!("{}", commit(tag));
+    println!("Only sign this when you made this tag yourself and the Full Test succeeded.\n");
+    let signature = sign_package(tag, &unlock(key)?, folder.path())?;
+
+    let target = std::env::current_dir()?.join(release::SIGNATURE);
+    fs::copy(signature, &target)?;
+    println!("Upload this file to the release:\n{}", target.display());
+    println!("Then turn off \"Set as a pre-release\" and turn on \"Set as the latest release\":");
+    println!(
+        "{}",
+        release::notes(tag.trim_start_matches('v')).replace("/tag/", "/edit/")
+    );
+    Ok(())
+}
+
+/// Sign what GitHub has built, after looking at every file that the signature will vouch for.
+fn sign_package(tag: &str, secret: &SecretKey, folder: &Path) -> Result<PathBuf> {
     let version = tag
         .strip_prefix('v')
         .ok_or("The version starts with a v, like v0.1.0.")?;
-    let folder = tempfile::tempdir()?;
-    let manifest = folder.path().join(release::MANIFEST);
+    let manifest = folder.join(release::MANIFEST);
     println!("Downloading version {version}...");
     fetch(version, release::MANIFEST, &manifest)?;
 
@@ -144,7 +180,7 @@ fn sign_release(tag: &str, key: &Path) -> Result<()> {
         let package = content.packages.get(system);
         let package = package.ok_or_else(|| format!("The manifest has no package for {system}."))?;
         let name = release::file_name(version, system, ending);
-        let file = folder.path().join(&name);
+        let file = folder.join(&name);
         fetch(version, &name, &file)?;
         download::verify(&file, &package.sha256)?;
         if fs::metadata(&file)?.len() != package.size {
@@ -157,22 +193,12 @@ fn sign_release(tag: &str, key: &Path) -> Result<()> {
         "\nVersion {version}, for installations from version {} and newer.",
         content.minimum
     );
-    println!("{}", commit(tag));
-    println!("Only sign this when you made this tag yourself and the Full Test succeeded.\n");
 
-    let signature = sign(&manifest, key)?;
+    let signature = sign(&manifest, secret)?;
     if release::verified(&text, &fs::read_to_string(&signature)?, release::key()).is_err() {
-        return Err(
-            "This is another key than the one in launcher/core/update-key.pub, so JournalDock would refuse the update."
-                .into(),
-        );
+        return Err(OTHER_KEY.into());
     }
-    let target = std::env::current_dir()?.join(release::SIGNATURE);
-    fs::copy(signature, &target)?;
-    println!("Upload this file to the release:\n{}", target.display());
-    println!("Then turn off \"Set as a pre-release\" and turn on \"Set as the latest release\":");
-    println!("{}", release::notes(version).replace("/tag/", "/edit/"));
-    Ok(())
+    Ok(signature)
 }
 
 fn commit(tag: &str) -> String {
@@ -206,20 +232,23 @@ fn fetch(version: &str, name: &str, target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Open the key with its password.
+fn unlock(key: &Path) -> Result<SecretKey> {
+    let secret = fs::read_to_string(key).map_err(|error| format!("{}: {error}", key.display()))?;
+    let secret = SecretKeyBox::from_string(&secret)?;
+
+    SecretKey::from_box(secret, Some(password("Password of the key: ")?))
+        .map_err(|_| "This is not the password of the key, or the key is damaged.".into())
+}
+
 /// Sign a file, and make sure that JournalDock accepts the result. Returns where the signature is.
-fn sign(file: &Path, key: &Path) -> Result<PathBuf> {
+fn sign(file: &Path, secret: &SecretKey) -> Result<PathBuf> {
     let text = fs::read_to_string(file)?;
     let version = serde_json::from_str::<release::Manifest>(&text)?.version;
-    let secret = fs::read_to_string(key).map_err(|error| format!("{}: {error}", key.display()))?;
-    let secret = SecretKey::from_box(
-        SecretKeyBox::from_string(&secret)?,
-        Some(password("Password of the key: ")?),
-    )
-    .map_err(|_| "This is not the password of the key, or the key is damaged.")?;
-    let public = PublicKey::from_secret_key(&secret)?;
+    let public = PublicKey::from_secret_key(secret)?;
 
     let comment = format!("JournalDock {version}");
-    let signature = minisign::sign(Some(&public), &secret, text.as_bytes(), Some(&comment), Some(&comment))?;
+    let signature = minisign::sign(Some(&public), secret, text.as_bytes(), Some(&comment), Some(&comment))?;
     let signature = signature.into_string();
     release::verified(&text, &signature, &public.to_base64())?;
 
@@ -240,6 +269,10 @@ fn password(question: &str) -> Result<String> {
     if std::io::stdin().is_terminal() {
         return Ok(rpassword::prompt_password(question)?);
     }
+    line()
+}
+
+fn line() -> Result<String> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
 
