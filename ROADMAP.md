@@ -205,7 +205,11 @@ Mulai fase ini, **setiap fase harus menghasilkan rilis yang dapat diperbarui dar
 - [ ] Uji impor memakai [data contoh resmi PKP](https://github.com/pkp/datasets)
 - [ ] Impor OJS 3.x: pengguna, terbitan, artikel, berkas
 - [ ] Pengalihan alamat OJS lama
-- [ ] Tanda tangan kode Windows; ajukan program gratis [SignPath Foundation](https://signpath.org/terms) setelah ada rilis publik pertama
+- [ ] Tanda tangan kode Windows; ajukan program gratis [SignPath Foundation](https://signpath.org/terms.html) setelah ada rilis publik pertama. Ini terpisah dari kunci pembaruan, dan tidak menahan rilis
+  - Semua komponen harus berlisensi open source, sedangkan panel memakai Slint dengan lisensi *royalty-free*. Putuskan dulu: tanyakan ke SignPath, atau pakai Slint dengan GPLv3 sehingga paket berisi panel dibagikan dengan syarat GPLv3
+  - Tanyakan apakah MySQL yang hanya diunduh, tidak dibundel, menjadi masalah
+  - Siapkan 2FA di GitHub, bagian "Code signing policy" di README dan halaman unduhan, serta persetujuan manual tiap rilis
+  - Penerbit yang tampil di Windows adalah "SignPath Foundation". Reputasi proyek dinilai, jadi pengajuan dapat ditolak
 - [ ] Pemenuhan lisensi semua komponen bawaan
 - [ ] Ekspor dan penghapusan data pribadi sesuai UU PDP
 - [ ] Lengkapi semua panduan di `docs/` dengan gambar

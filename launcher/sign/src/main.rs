@@ -69,13 +69,7 @@ fn new_key(file: &Path, public: &Path) -> Result<()> {
         return Err("This folder belongs to a Git repository, where the key could be published by mistake. Choose another one, for example on a USB drive.".into());
     }
 
-    let password = password("Password for the key: ")?;
-    if password.chars().count() < LEAST {
-        return Err(format!("Choose a password of at least {LEAST} characters.").into());
-    }
-    if std::io::stdin().is_terminal() && rpassword::prompt_password("The same password again: ")? != password {
-        return Err("The passwords are not the same.".into());
-    }
+    let password = new_password()?;
 
     println!("Making the key...");
     let pair = KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(password))?;
@@ -87,6 +81,31 @@ fn new_key(file: &Path, public: &Path) -> Result<()> {
     println!("When it is lost, existing installations can no longer update themselves.");
     println!("The public key is {}, and everyone may see that one.", public.display());
     Ok(())
+}
+
+/// Someone who types can try again, and is told what arrived, because nothing of it is visible.
+fn new_password() -> Result<String> {
+    let typed = std::io::stdin().is_terminal();
+    if typed {
+        println!("Choose a password of at least {LEAST} characters. Nothing appears while you type it.");
+    }
+    loop {
+        let first = password("Password for the key: ")?;
+        let length = first.chars().count();
+        let problem = if length < LEAST {
+            format!(
+                "Only {length} characters arrived, and at least {LEAST} are needed. Type them, because pasting does not work in every terminal."
+            )
+        } else if typed && password("The same password again: ")? != first {
+            "The passwords are not the same.".to_owned()
+        } else {
+            return Ok(first);
+        };
+        if !typed {
+            return Err(problem.into());
+        }
+        println!("{problem} Try again, or press Ctrl+C to stop.\n");
+    }
 }
 
 fn write_private(file: &Path, text: &str) -> Result<()> {
